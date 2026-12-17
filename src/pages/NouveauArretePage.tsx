@@ -1424,6 +1424,7 @@ export default function NouveauArretePage() {
                   date_fin: phases[phases.length - 1]?.date_fin || "",
                   commune: COMMUNES.find((c) => c.id === communeId)?.nom ?? "",
                   commune_id: communeId,
+                  donnees_formulaire: { ...valeurs },
                   voies: tv,
                   troncons: tronconsFlatMap,
                   versions: [],
@@ -1473,3 +1474,4 @@ export default function NouveauArretePage() {
     </div>
   );
 }
+
