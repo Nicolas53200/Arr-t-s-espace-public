@@ -1,8 +1,9 @@
-import { useMemo, useCallback } from "react";
+import { useMemo, useCallback, useEffect } from "react";
 import {
   MapContainer,
   TileLayer,
   GeoJSON,
+  useMap,
 } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
@@ -16,6 +17,7 @@ import type { Feature, Geometry, GeoJsonProperties } from "geojson";
 
 interface CarteLeafletProps {
   arretes: Arrete[];
+  centre?: [number, number];
   onSelectArrete?: (arrete: Arrete | null) => void;
   arreteSelectionne?: Arrete | null;
   filtreType?: string;
@@ -23,6 +25,16 @@ interface CarteLeafletProps {
 
 const CENTRE_VILLE: [number, number] = [47.6565, -2.7570];
 const ZOOM_DEFAUT = 16;
+
+function SuivreCentre({ centre }: { centre: [number, number] }) {
+  const map = useMap();
+
+  useEffect(() => {
+    map.setView(centre, Math.max(map.getZoom(), ZOOM_DEFAUT), { animate: false });
+  }, [map, centre[0], centre[1]]);
+
+  return null;
+}
 
 // Impact color mapping (same as CarteImpacts)
 const IMPACT_COULEURS: Record<string, string> = {
@@ -121,6 +133,7 @@ function buildFeatures(
 
 export default function CarteLeaflet({
   arretes,
+  centre = CENTRE_VILLE,
   onSelectArrete,
   arreteSelectionne,
 }: CarteLeafletProps) {
@@ -209,7 +222,7 @@ export default function CarteLeaflet({
   return (
     <div style={{ position: "relative" }}>
       <MapContainer
-        center={CENTRE_VILLE}
+        center={centre}
         zoom={ZOOM_DEFAUT}
         style={{
           height: "500px",
@@ -221,6 +234,7 @@ export default function CarteLeaflet({
         scrollWheelZoom={true}
         zoomControl={true}
       >
+        <SuivreCentre centre={centre} />
         <TileLayer
           attribution='&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a>'
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
