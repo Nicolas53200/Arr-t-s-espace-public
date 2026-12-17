@@ -54,7 +54,8 @@ function buildArticleVoiesHtml(troncons: Troncon[], voies: string[]): string {
 
 function buildArticleDeviationHtml(arrete: Arrete): string {
   const deviations = arrete.troncons.filter((t) => t.impact === "deviation");
-  const itineraire = String(arrete.donnees_formulaire?.["itineraire_deviation"] ?? "").trim();
+  const routeDemandee = arrete.donnees_formulaire?.["deviation"] === true;
+  const itineraire = routeDemandee ? String(arrete.donnees_formulaire?.["itineraire_deviation"] ?? "").trim() : "";
   if (deviations.length === 0 && !itineraire) return "";
 
   let html = `<div class="article">
@@ -155,7 +156,7 @@ function buildArticlesHtml(
     if (portee) {
       html += `<div class="article">
         <p class="article-titre">Article ${articleNum} — Portee de l'interdiction</p>
-        <p class="article-contenu">La circulation est interdite : ${escapeHtml(portee)}.</p>
+        <p class="article-contenu">La circulation est interdite ${escapeHtml(portee)}.</p>
       </div>\n`;
       articleNum++;
     }
@@ -266,15 +267,17 @@ export function ouvrirApercuPdf(
   const commune = extraireNomCommune(nomCommune);
   const refsActives = references.filter((r) => r.actif);
   const referencesLocales = refsActives.filter((r) => r.categorie !== "base_legale");
-  const fermetureCirculation = arrete.type_code === "circulation_interdite" ||
-    arrete.troncons.some((t) => t.impact === "circulation_interdite");
+  const arretePoliceCirculation = ["circulation_interdite", "travaux", "alternat"].includes(arrete.type_code) &&
+    arrete.troncons.some((t) => ["circulation_interdite", "alternat"].includes(t.impact));
+  const motifTravaux = arrete.type_code === "travaux" ||
+    String(arrete.donnees_formulaire?.["motif"] ?? "").toLowerCase().includes("travaux");
 
-  const visasNationaux = fermetureCirculation
+  const visasNationaux = arretePoliceCirculation
     ? [
         "Code général des collectivités territoriales, art. L. 2212-2",
         "Code général des collectivités territoriales, art. L. 2213-1",
         "Code général des collectivités territoriales, art. L. 2213-2",
-        "Code de la route, art. R. 411-21-1",
+        ...(motifTravaux ? ["Code de la route, art. R. 411-21-1"] : []),
         "Code de la route, art. R. 411-25",
       ].map((label) => `<p class="visa">VU ${escapeHtml(label)} ;</p>`)
     : refsActives
