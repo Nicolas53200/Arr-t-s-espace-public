@@ -29,7 +29,7 @@ if [[ -d "${APP_DIR}" ]]; then
   APP_OWNER="$(stat -c '%U' "${APP_DIR}")"
   if [[ "${APP_HOME}" == "${APP_DIR}" && "${APP_OWNER}" == "${APP_NAME}" ]]; then
     usermod --home /var/lib/actes360 --move-home "${APP_NAME}"
-  elif [[ -d "${APP_DIR}/.git" && "$(git -C "${APP_DIR}" remote get-url origin)" == "${SOURCE_URL}" ]]; then
+  elif [[ -d "${APP_DIR}/.git" && "$(git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" remote get-url origin)" == "${SOURCE_URL}" ]]; then
     : # Resume the earlier clone after a failed dependency install.
   else
     echo "${APP_DIR} existe déjà et ne correspond ni au compte temporaire ni au dépôt Actes360 attendu. Arrêt sans modification." >&2
@@ -88,8 +88,8 @@ WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'actes360')\gexec
 SQL
 
 if [[ -d "${APP_DIR}/.git" ]]; then
-  git -C "${APP_DIR}" fetch --depth 1 origin "${SOURCE_BRANCH}"
-  git -C "${APP_DIR}" checkout -B "${SOURCE_BRANCH}" FETCH_HEAD
+  git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" fetch --depth 1 origin "${SOURCE_BRANCH}"
+  git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" checkout -B "${SOURCE_BRANCH}" FETCH_HEAD
 else
   git clone --depth 1 --branch "${SOURCE_BRANCH}" "${SOURCE_URL}" "${APP_DIR}"
 fi
