@@ -14,9 +14,22 @@ readonly SERVICE_FILE="/etc/systemd/system/actes360.service"
 readonly SOURCE_URL="https://github.com/Nicolas53200/Arr-t-s-espace-public.git"
 readonly SOURCE_BRANCH="feat/persistent-backend-postgres"
 
-if [[ -e "${APP_DIR}" || -e "${ENV_FILE}" || -e "${SERVICE_FILE}" ]]; then
-  echo "Une installation Actes360 existe déjà (/opt/actes360, /etc/actes360 ou son service). Arrêt pour protéger ses données." >&2
+if [[ -e "${ENV_FILE}" || -e "${SERVICE_FILE}" ]]; then
+  echo "Une installation Actes360 est déjà configurée (/etc/actes360 ou son service). Arrêt pour protéger ses données." >&2
   exit 1
+fi
+
+# useradd initially created its skeleton in /opt/actes360 on the first attempt.
+# Move that empty application-account home aside before cloning into the path.
+if [[ -d "${APP_DIR}" ]]; then
+  APP_HOME="$(getent passwd "${APP_NAME}" | cut -d: -f6 || true)"
+  APP_OWNER="$(stat -c '%U' "${APP_DIR}")"
+  if [[ "${APP_HOME}" == "${APP_DIR}" && "${APP_OWNER}" == "${APP_NAME}" ]]; then
+    usermod --home /var/lib/actes360 --move-home "${APP_NAME}"
+  else
+    echo "${APP_DIR} existe déjà et ne correspond pas au répertoire temporaire du compte Actes360. Arrêt sans modification." >&2
+    exit 1
+  fi
 fi
 
 read -r -p "Nom de la commune de test (ex. Château-Gontier-sur-Mayenne) : " TENANT_NAME
@@ -44,7 +57,7 @@ fi
 
 systemctl enable --now postgresql
 if ! id "${APP_NAME}" >/dev/null 2>&1; then
-  useradd --system --home-dir "${APP_DIR}" --create-home --shell /usr/sbin/nologin "${APP_NAME}"
+  useradd --system --home-dir /var/lib/actes360 --create-home --shell /usr/sbin/nologin "${APP_NAME}"
 fi
 
 DB_PASSWORD="$(openssl rand -hex 32)"
