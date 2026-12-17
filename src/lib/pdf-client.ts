@@ -83,6 +83,35 @@ function buildAnnexeHtml(arrete: Arrete): string {
   </div>`;
 }
 
+function buildAvantSignatureAlert(arrete: Arrete): string {
+  if (arrete.type_code !== "circulation_interdite") return "";
+
+  const donnees = arrete.donnees_formulaire ?? {};
+  const aCompleter: string[] = [];
+  if (!String(donnees["portee_vehicules"] ?? "").trim()) {
+    aCompleter.push("préciser les catégories de véhicules interdites (par exemple : tous véhicules, dans les deux sens)");
+  }
+  if (!String(donnees["justification_fermeture"] ?? "").trim()) {
+    aCompleter.push("motiver concrètement la nécessité de la fermeture totale");
+  }
+  if (!String(donnees["responsable_signalisation"] ?? "").trim()) {
+    aCompleter.push("désigner le responsable de la signalisation temporaire");
+  }
+  if (arrete.troncons.some((t) => !t.label?.trim() || /^(voie|tronçon|segment)(?:\\s+\\d+)?$/i.test(t.label.trim()))) {
+    aCompleter.push("nommer précisément chaque voie ou tronçon concerné");
+  }
+  if (donnees["deviation"] === true && !String(donnees["itineraire_deviation"] ?? "").trim() &&
+      !arrete.troncons.some((t) => t.impact === "deviation")) {
+    aCompleter.push("décrire l'itinéraire de déviation");
+  }
+
+  if (aCompleter.length === 0) return "";
+  return `<div class="alerte-complements">
+    <strong>Projet incomplet — à compléter avant signature et mise en œuvre</strong>
+    <ul>${aCompleter.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
+  </div>`;
+}
+
 function formatDateFr(d: string, avecHeure = false): string {
   if (!d) return "—";
   try {
@@ -299,6 +328,7 @@ export function ouvrirApercuPdf(
   const voiesDetailHtml = buildArticleVoiesHtml(arrete.troncons, arrete.voies);
   const deviationHtml = buildArticleDeviationHtml(arrete);
   const annexeHtml = buildAnnexeHtml(arrete);
+  const alerteComplementsHtml = buildAvantSignatureAlert(arrete);
 
   const logoHtml = tenant?.logo
     ? `<img src="${tenant.logo}" alt="" class="logo-mairie" />`
@@ -509,7 +539,19 @@ export function ouvrirApercuPdf(
     object-fit: contain;
     margin-top: 8pt;
   }
-  .pieces-jointes {
+  .alerte-complements {
+    margin: 12pt 0 16pt;
+    padding: 9pt 12pt;
+    border: 1px solid #B42318;
+    background: #FEF3F2;
+    color: #7A271A;
+    font-size: 10pt;
+  }
+  .alerte-complements ul {
+    margin: 5pt 0 0;
+    padding-left: 18pt;
+  }
+    .pieces-jointes {
     margin-top: 12pt;
     font-size: 10pt;
     color: #6B6A60;
@@ -609,6 +651,8 @@ export function ouvrirApercuPdf(
   ${buildConsiderantsHtml(arrete)}
 
   <div class="arrete-header">ARRETE</div>
+
+  ${alerteComplementsHtml}
 
   ${buildArticlesHtml(arrete, voiesDetailHtml, deviationHtml, annexeHtml, commune)}
 
