@@ -159,25 +159,26 @@ const AuditContext = createContext<AuditContextValue | null>(null);
 
 export function AuditProvider({ children }: { children: ReactNode }) {
   const { tenant } = useTenant();
+  const { user } = useAuth();
   const tenantId = tenant.id;
   const shouldUseMock = ENV.USE_MOCK;
   const [state, dispatch] = useReducer(auditReducer, {
     journal: shouldUseMock && tenantId === "tenant_saint_avoye" ? JOURNAL_INITIAL : [],
   });
-  const { user } = useAuth();
-
   // Les entrées de démonstration restent locales ; la production lit PostgreSQL.
   useEffect(() => {
     let active = true;
     if (shouldUseMock) {
       dispatch({ type: "SET", journal: tenantId === "tenant_saint_avoye" ? JOURNAL_INITIAL : [] });
+    } else if (!user) {
+      dispatch({ type: "SET", journal: [] });
     } else {
       void AuditService.lister().then((response) => {
         if (active && response.success) dispatch({ type: "SET", journal: response.data });
       }).catch((error: unknown) => console.error("Impossible de charger le journal :", error));
     }
     return () => { active = false; };
-  }, [tenantId, shouldUseMock]);
+  }, [tenantId, shouldUseMock, user?.id]);
 
   const logAction = useCallback(
     (
