@@ -24,7 +24,8 @@ interface CarteLeafletProps {
 }
 
 const CENTRE_VILLE: [number, number] = [47.6565, -2.7570];
-const ZOOM_DEFAUT = 16;
+// The tenant map should open at commune scale rather than street scale.
+const ZOOM_DEFAUT = 13;
 
 function SuivreCentre({ centre }: { centre: [number, number] }) {
   const map = useMap();
