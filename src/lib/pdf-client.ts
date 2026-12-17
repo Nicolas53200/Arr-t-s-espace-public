@@ -97,7 +97,7 @@ function buildAvantSignatureAlert(arrete: Arrete): string {
   if (!String(donnees["responsable_signalisation"] ?? "").trim()) {
     aCompleter.push("désigner le responsable de la signalisation temporaire");
   }
-  if (arrete.troncons.some((t) => !t.label?.trim() || /^(voie|tronçon|segment)(?:\\s+\\d+)?$/i.test(t.label.trim()))) {
+  if (arrete.troncons.some((t) => !t.label?.trim() || /^(voie|tronçon|segment)(?:\s+\d+)?$/i.test(t.label.trim()))) {
     aCompleter.push("nommer précisément chaque voie ou tronçon concerné");
   }
   if (donnees["deviation"] === true && !String(donnees["itineraire_deviation"] ?? "").trim() &&
@@ -551,7 +551,7 @@ export function ouvrirApercuPdf(
     margin: 5pt 0 0;
     padding-left: 18pt;
   }
-    .pieces-jointes {
+  .pieces-jointes {
     margin-top: 12pt;
     font-size: 10pt;
     color: #6B6A60;
