@@ -22,7 +22,9 @@ const app = express();
 const PORT = Number.parseInt(process.env.PORT ?? "3001", 10);
 
 app.disable("x-powered-by");
-app.use(helmet());
+// OpenStreetMap's public tile service requires browser requests to include a
+// valid Referer. Keep cross-origin disclosure limited to the site origin.
+app.use(helmet({ referrerPolicy: { policy: "strict-origin-when-cross-origin" } }));
 app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((v) => v.trim()) : false }));
 app.use(express.json({ limit: "10mb" }));
 
