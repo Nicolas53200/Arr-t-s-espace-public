@@ -110,6 +110,8 @@ export interface Arrete {
   date_creation: string;
   date_debut: string;
   date_fin: string;
+  /** Données déclarées dans le formulaire, conservées pour justifier et régénérer le projet PDF. */
+  donnees_formulaire?: Record<string, string | boolean>;
   commune?: string;
   commune_id?: string;
   voies: string[];
