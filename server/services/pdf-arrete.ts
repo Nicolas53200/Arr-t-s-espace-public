@@ -1,5 +1,6 @@
 import PDFDocument from "pdfkit";
 import type { Readable } from "stream";
+import type { AnnotationCarte } from "../../src/types/domain.js";
 
 interface ArreteData {
   numero: string;
@@ -9,7 +10,9 @@ interface ArreteData {
   date_debut: string;
   date_fin: string;
   voies: string[];
-  troncons: { voie_id: string; impact: string }[];
+  troncons: { voie_id: string; impact: string; label?: string; coordonnees?: [number, number][]; geometrie_type?: "LineString" | "Polygon" }[];
+  annotations_carte?: AnnotationCarte[];
+  donnees_formulaire?: Record<string, string | boolean>;
   cree_par: string;
   statut: string;
 }
@@ -17,12 +20,14 @@ interface ArreteData {
 interface TenantData {
   nom: string;
   code_postal: string;
+  logo?: string;
 }
 
 interface ReferenceVisa {
   label: string;
   numero: string;
   date: string;
+  texte_applicable?: string | null;
 }
 
 const COULEURS = {
@@ -64,6 +69,16 @@ export function genererPdfArrete(
   const pageWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
 
   // En-tête : collectivité
+  const logoMatch = tenant.logo?.match(/^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/);
+  if (logoMatch?.[1]) {
+    try {
+      const logoBuffer = Buffer.from(logoMatch[1], "base64");
+      doc.image(logoBuffer, doc.page.margins.left + pageWidth / 2 - 30, 42, { fit: [60, 42], align: "center" });
+      doc.moveDown(3.2);
+    } catch {
+      // Ignore unsupported/corrupt logo data and retain a readable text header.
+    }
+  }
   doc
     .fontSize(10)
     .fillColor(COULEURS.secondaire)
@@ -122,6 +137,11 @@ export function genererPdfArrete(
           indent: 20,
         })
         .moveDown(0.2);
+      if (ref.texte_applicable?.trim()) {
+        doc.fontSize(8).fillColor(COULEURS.secondaire)
+          .text(`Disposition locale renseignée par la commune — à vérifier : ${ref.texte_applicable}`, { indent: 34 })
+          .moveDown(0.2);
+      }
     }
     doc.moveDown(0.8);
   }
@@ -174,6 +194,35 @@ export function genererPdfArrete(
   }
   doc.moveDown(0.8);
 
+  const libellesFormulaire: Record<string, string> = {
+    motif: "Motif",
+    localisation: "Localisation déclarée",
+    portee_vehicules: "Véhicules concernés par l’interdiction",
+    acces_derogatoire: "Accès dérogatoires",
+    justification_fermeture: "Justification de la fermeture",
+    responsable_signalisation: "Responsable de la signalisation temporaire",
+    itineraire_deviation: "Itinéraire de déviation",
+    nature: "Nature des travaux",
+    entreprise: "Entreprise intervenante",
+    impact_circulation: "Impact sur la circulation",
+    nom_evenement: "Manifestation",
+    organisateur: "Organisateur",
+    frequentation: "Fréquentation estimée",
+    type_gestion: "Mode de gestion de la circulation",
+    enlevement: "Enlèvement des véhicules",
+    perimetre: "Périmètre",
+  };
+  const informations = Object.entries(arrete.donnees_formulaire ?? {})
+    .filter(([key, value]) => key !== "deviation" && value !== "" && value !== false && value !== undefined)
+    .map(([key, value]) => [libellesFormulaire[key] ?? key.replaceAll("_", " "), value === true ? "Oui" : String(value)] as const);
+  if (informations.length > 0) {
+    doc.fontSize(10).fillColor(COULEURS.texte).text("Informations de l’arrêté", { underline: true }).moveDown(0.3);
+    for (const [label, value] of informations) {
+      doc.fontSize(9).fillColor(COULEURS.texte).text(`${label} : ${value}`, { indent: 20 }).moveDown(0.15);
+    }
+    doc.moveDown(0.8);
+  }
+
   // Article 3 : Mesures
   doc
     .fontSize(10)
@@ -221,6 +270,112 @@ export function genererPdfArrete(
     .fontSize(8)
     .fillColor(COULEURS.secondaire)
     .text("Par délégation du Maire", { align: "right" });
+
+  const traces = arrete.troncons.filter((t) => t.coordonnees && t.coordonnees.length >= 2 &&
+    t.coordonnees.every(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat)));
+  const annotations = (arrete.annotations_carte ?? []).filter((annotation) => annotation.coordonnees.length >= (annotation.type === "sens_course" ? 2 : 1));
+  if (traces.length > 0 || annotations.length > 0) {
+    doc.addPage({ margins: { top: 54, bottom: 52, left: 48, right: 48 } });
+    const mapX = doc.page.margins.left;
+    const mapY = 112;
+    const mapWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    const mapHeight = 430;
+    doc.font("Helvetica-Bold").fontSize(15).fillColor(COULEURS.primaire)
+      .text("ANNEXE — PLAN DES VOIES ET ZONES CONCERNÉES", mapX, 52, { width: mapWidth });
+    doc.font("Helvetica").fontSize(9).fillColor(COULEURS.secondaire)
+      .text(`${tenant.nom} — ${arrete.titre}`, mapX, 76, { width: mapWidth });
+    doc.roundedRect(mapX, mapY, mapWidth, mapHeight, 6).fillAndStroke("#F7F8F5", COULEURS.bordure);
+
+    const allCoords = [...traces.flatMap((t) => t.coordonnees!), ...annotations.flatMap((a) => a.coordonnees)];
+    const latMoyenne = allCoords.reduce((sum, p) => sum + p[1] / allCoords.length, 0);
+    const cosLat = Math.cos((latMoyenne * Math.PI) / 180);
+    const projected = allCoords.map(([lng, lat]) => [lng * cosLat, -lat] as [number, number]);
+    const minX = Math.min(...projected.map((p) => p[0]));
+    const maxX = Math.max(...projected.map((p) => p[0]));
+    const minY = Math.min(...projected.map((p) => p[1]));
+    const maxY = Math.max(...projected.map((p) => p[1]));
+    const pad = 32;
+    const scale = Math.min((mapWidth - pad * 2) / Math.max(maxX - minX, 0.00005), (mapHeight - pad * 2) / Math.max(maxY - minY, 0.00005));
+    const px = (lng: number) => mapX + pad + (lng * cosLat - minX) * scale + ((mapWidth - pad * 2) - (maxX - minX) * scale) / 2;
+    const py = (lat: number) => mapY + pad + (-lat - minY) * scale + ((mapHeight - pad * 2) - (maxY - minY) * scale) / 2;
+    const colors: Record<string, string> = {
+      circulation_interdite: "#B91C1C", stationnement_interdit: "#D9730D", deviation: "#7C3AED",
+      zone_reservee: "#0369A1", passage_maintenu: "#2F6B4F", alternat: "#92400E",
+    };
+    for (const trace of traces) {
+      const points = trace.coordonnees!;
+      const color = colors[trace.impact] ?? "#475569";
+      if (trace.geometrie_type === "Polygon") {
+        doc.save().fillColor(color, 0.2).strokeColor(color).lineWidth(2)
+          .polygon(points.map(([lng, lat]) => [px(lng), py(lat)])).fillAndStroke().restore();
+      } else {
+        const [first, ...rest] = points;
+        doc.lineWidth(9).strokeColor("#FFFFFF").moveTo(px(first![0]), py(first![1]));
+        for (const point of rest) doc.lineTo(px(point[0]), py(point[1]));
+        doc.stroke();
+        doc.lineWidth(5).strokeColor(color).moveTo(px(first![0]), py(first![1]));
+        for (const point of rest) doc.lineTo(px(point[0]), py(point[1]));
+        doc.stroke();
+      }
+      const middle = points[Math.floor((points.length - 1) / 2)]!;
+      doc.font("Helvetica-Bold").fontSize(8).fillColor(COULEURS.texte)
+        .text(trace.label || trace.voie_id, px(middle[0]) + 3, py(middle[1]) - 13, { width: 140, lineBreak: false });
+    }
+    const annotationStyles: Record<AnnotationCarte["type"], { label: string; symbol: string; color: string }> = {
+      sens_course: { label: "Sens de la course", symbol: "➤", color: "#7C3AED" },
+      passage_secours: { label: "Passage secours", symbol: "S", color: "#047857" },
+      traversee_autorisee: { label: "Traversée autorisée", symbol: "T", color: "#0369A1" },
+      point_rassemblement: { label: "Point de rassemblement", symbol: "R", color: "#D97706" },
+      point_libre: { label: "Annotation libre", symbol: "•", color: "#334155" },
+    };
+    for (const annotation of annotations) {
+      const style = annotationStyles[annotation.type];
+      const points = annotation.coordonnees;
+      if (annotation.type === "sens_course") {
+        doc.save().lineWidth(6).strokeColor(style.color).dash(8, { space: 4 }).moveTo(px(points[0]![0]), py(points[0]![1]));
+        for (const point of points.slice(1)) doc.lineTo(px(point[0]), py(point[1]));
+        doc.stroke().undash().restore();
+        const from = points[points.length - 2]!;
+        const to = points[points.length - 1]!;
+        const ax = px(to[0]); const ay = py(to[1]);
+        const angle = Math.atan2(py(to[1]) - py(from[1]), px(to[0]) - px(from[0]));
+        doc.save().fillColor(style.color).translate(ax, ay).rotate(angle * 180 / Math.PI)
+          .polygon([[0, 0], [-12, -6], [-12, 6]]).fill().restore();
+        const mid = points[Math.floor((points.length - 1) / 2)]!;
+        doc.font("Helvetica-Bold").fontSize(8).fillColor(style.color).text(annotation.label, px(mid[0]) + 3, py(mid[1]) - 14, { width: 150 });
+      } else {
+        const [lng, lat] = points[0]!;
+        const x = px(lng); const y = py(lat);
+        doc.circle(x, y, 11).fillAndStroke(style.color, "#FFFFFF");
+        doc.font("Helvetica-Bold").fontSize(9).fillColor("#FFFFFF").text(style.symbol, x - 6, y - 5, { width: 12, align: "center" });
+        doc.font("Helvetica-Bold").fontSize(8).fillColor(COULEURS.texte).text(annotation.label, x + 14, y - 4, { width: 150, lineBreak: false });
+      }
+    }
+    const impacts = [...new Set(traces.map((t) => t.impact))];
+    let legendX = mapX;
+    const legendY = mapY + mapHeight + 20;
+    for (const impact of impacts) {
+      const color = colors[impact] ?? "#475569";
+      doc.roundedRect(legendX, legendY, 20, 6, 2).fill(color);
+      const label = impact.replaceAll("_", " ");
+      doc.font("Helvetica").fontSize(8).fillColor(COULEURS.texte).text(label, legendX + 25, legendY - 2, { lineBreak: false });
+      legendX += 25 + doc.widthOfString(label) + 18;
+    }
+    for (const type of [...new Set(annotations.map((annotation) => annotation.type))]) {
+      const style = annotationStyles[type];
+      doc.circle(legendX + 6, legendY + 3, 5).fill(style.color);
+      doc.font("Helvetica").fontSize(8).fillColor(COULEURS.texte).text(style.label, legendX + 14, legendY - 2, { lineBreak: false });
+      legendX += 18 + doc.widthOfString(style.label) + 18;
+    }
+    doc.font("Helvetica-Oblique").fontSize(8).fillColor(COULEURS.secondaire)
+      .text("Schéma généré à partir des tracés géographiques saisis dans Actes360. Vérifier la concordance avec le terrain avant signature.", mapX, legendY + 22, { width: mapWidth });
+  } else if (arrete.troncons.length > 0) {
+    doc.addPage({ margins: { top: 54, bottom: 52, left: 48, right: 48 } });
+    doc.font("Helvetica-Bold").fontSize(14).fillColor(COULEURS.primaire)
+      .text("ANNEXE — PLAN DES VOIES ET ZONES CONCERNÉES", 48, 52);
+    doc.font("Helvetica").fontSize(10).fillColor("#7C2D12")
+      .text("Le plan ne peut pas être généré car les tracés géographiques ne sont pas enregistrés. Ajoutez-les sur la carte avant de produire le PDF à signer.", 48, 92, { width: 500 });
+  }
 
   // Pied de page
   const bottomY = doc.page.height - doc.page.margins.bottom - 20;

@@ -7,7 +7,7 @@ import { CATEGORIES_REF } from "@/data/references.mock";
 import { fmtDate } from "@/lib/date";
 import Modal from "@/components/common/Modal";
 import { exportReferencesCSV, telechargerCSV } from "@/lib/export";
-import type { Reference, CategorieReference } from "@/types";
+import type { Reference, CategorieReference, PieceJointe } from "@/types";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { validerChamp } from "@/lib/validation";
 
@@ -23,6 +23,8 @@ interface RefEdition {
   cat: CategorieReference;
   date_debut_validite: string;
   date_fin_validite: string;
+  texte_applicable: string;
+  document?: PieceJointe | null;
 }
 
 const ICON_MAP: Record<string, typeof Shield> = { Shield, MapPin, Archive, Scale };
@@ -50,7 +52,7 @@ export default function ReferencesPage() {
     setHistoriquesOuverts((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   }
 
-  function mettreAJourRef(rid: string, vals: { numero: string; date: string; titulaire: string | null; date_debut_validite: string; date_fin_validite: string }) {
+  function mettreAJourRef(rid: string, vals: { numero: string; date: string; titulaire: string | null; date_debut_validite: string; date_fin_validite: string; texte_applicable: string; document?: PieceJointe | null }) {
     const anc = references.find((r) => r.id === rid);
     if (!anc) return;
     const h = { numero: anc.numero, date: anc.date, titulaire: anc.titulaire, date_fin: AUJOURD_HUI.toISOString().split("T")[0]! };
@@ -90,12 +92,12 @@ export default function ReferencesPage() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 16, flexDirection: isMobile ? "column" : "row", gap: isMobile ? 12 : 0 }}>
         <div>
           <h2 className="fd" style={{ fontSize: 22, margin: "0 0 2px" }}>Références permanentes</h2>
-          <p style={{ color: "#6B6A60", fontSize: 13, margin: 0 }}>Insérées automatiquement dans les visas.</p>
+          <p style={{ color: "#6B6A60", fontSize: 13, margin: 0 }}>Textes nationaux et références locales de la commune.</p>
         </div>
         <div style={{ display: "flex", gap: 7 }}>
           <button className="btn-secondary" onClick={() => setShowImport(true)} style={{ fontSize: 12 }}><Upload size={13} />Importer</button>
           <button className="btn-secondary" onClick={() => telechargerCSV(exportReferencesCSV(references), "references.csv")} style={{ fontSize: 12 }}><Download size={13} />CSV</button>
-          <button className="btn-primary" onClick={() => setRefEnEdition({ mode: "new", code: "", cat: catRefActive === "base_legale" ? "delegation" : catRefActive, label: "", titulaire: "", numero: "", date: "", date_debut_validite: "", date_fin_validite: "" })} style={{ fontSize: 12 }}><Plus size={13} />Nouvelle</button>
+          <button className="btn-primary" onClick={() => setRefEnEdition({ mode: "new", code: "", cat: catRefActive === "base_legale" ? "delegation" : catRefActive, label: "", titulaire: "", numero: "", date: "", date_debut_validite: "", date_fin_validite: "", texte_applicable: "" })} style={{ fontSize: 12 }}><Plus size={13} />Nouvelle</button>
         </div>
       </div>
 
@@ -130,7 +132,7 @@ export default function ReferencesPage() {
             <div>
               <p style={{ fontWeight: 600, fontSize: 12, margin: "0 0 3px", color: "#5B21B6" }}>Textes nationaux pré-chargés</p>
               <p style={{ fontSize: 11, color: "#6D28D9", margin: 0 }}>
-                Ces articles de loi sont automatiquement cités en visa (« VU ») dans chaque arrêté municipal.
+                Ces textes nationaux sont proposés selon le type d’arrêté. Les références municipales sont gérées séparément par la commune.
                 Ils constituent le fondement juridique commun du pouvoir de police du maire.
               </p>
             </div>
@@ -173,7 +175,7 @@ export default function ReferencesPage() {
           <p style={{ fontSize: 12, margin: 0 }}>
             {isBaseLegale
               ? "Les bases légales nationales sont injectées automatiquement à la création de la collectivité."
-              : "Ajoutez vos arrêtés permanents existants avec le bouton « Nouvelle » ou « Importer »."}
+              : "Ajoutez ici les arrêtés municipaux en vigueur. Leur document source et les clauses utiles seront proposés à l’agent lors de la rédaction."}
           </p>
         </div>
       )}
@@ -184,13 +186,15 @@ export default function ReferencesPage() {
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 9 }}>
               <div style={{ flex: 1 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
-                  <span style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "2px 7px", borderRadius: 20, fontSize: 10, fontWeight: 600, background: "#D1FAE5", color: "#065F46" }}><CheckCircle2 size={9} />Active</span>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 3, padding: "2px 7px", borderRadius: 20, fontSize: 10, fontWeight: 600, background: ref.actif ? "#D1FAE5" : "#F3F4F6", color: ref.actif ? "#065F46" : "#6B7280" }}>{ref.actif ? <><CheckCircle2 size={9} />En vigueur</> : <><Archive size={9} />Archivée</>}</span>
                   <span className="fm" style={{ fontSize: 10, color: "#6B6A60" }}>{ref.numero}</span>
                   <span style={{ fontSize: 10, color: "#A6A399" }}>du {fmtDate(ref.date)}</span>
                 </div>
                 <p style={{ fontWeight: 600, fontSize: 13, margin: "0 0 2px" }}>{ref.label}</p>
                 {ref.titulaire && <p style={{ fontSize: 11, color: "#6B6A60", margin: "0 0 2px", display: "flex", alignItems: "center", gap: 4 }}><Shield size={10} />{ref.titulaire}</p>}
                 {ref.date_fin_validite && <p style={{ fontSize: 10, color: "#92400E", margin: 0, display: "flex", alignItems: "center", gap: 3 }}><Clock size={9} />Expire le {fmtDate(ref.date_fin_validite)}</p>}
+                {ref.texte_applicable && <p style={{ fontSize: 11, color: "#4B5563", margin: "5px 0 0", whiteSpace: "pre-wrap" }}>{ref.texte_applicable}</p>}
+                {ref.document && <a href={ref.document.data} target="_blank" rel="noreferrer" style={{ display: "inline-flex", alignItems: "center", gap: 4, marginTop: 5, fontSize: 11, color: "#1E3A5F" }}><FileText size={11} />Consulter le texte source — {ref.document.nom}</a>}
               </div>
               <div style={{ display: "flex", gap: 5, flexShrink: 0 }}>
                 {ref.historique?.length > 0 && (
@@ -204,7 +208,9 @@ export default function ReferencesPage() {
                   titulaire: ref.titulaire || "", label: ref.label, code: ref.code, cat: ref.categorie,
                   date_debut_validite: new Date().toISOString().split("T")[0]!,
                   date_fin_validite: ref.date_fin_validite || "",
+                  texte_applicable: ref.texte_applicable || "", document: ref.document,
                 })} style={{ padding: "4px 10px", fontSize: 10 }}><RefreshCw size={10} />MAJ</button>
+                {ref.categorie !== "base_legale" && <button className="btn-secondary" onClick={() => dispatch({ type: "UPDATE", id: ref.id, updates: { actif: !ref.actif, date_fin_validite: !ref.actif ? "" : AUJOURD_HUI.toISOString().slice(0, 10) } })} style={{ padding: "4px 8px", fontSize: 10 }}>{ref.actif ? "Archiver" : "Réactiver"}</button>}
               </div>
             </div>
             {historiquesOuverts.has(ref.id) && ref.historique?.length > 0 && (
@@ -247,7 +253,7 @@ function ModalRef({ refEnEdition, onCancel, onSaveNew, onSaveUpdate }: {
   refEnEdition: RefEdition;
   onCancel: () => void;
   onSaveNew: (data: Omit<Reference, "id" | "historique">) => void;
-  onSaveUpdate: (rid: string, vals: { numero: string; date: string; titulaire: string | null; date_debut_validite: string; date_fin_validite: string }) => void;
+  onSaveUpdate: (rid: string, vals: { numero: string; date: string; titulaire: string | null; date_debut_validite: string; date_fin_validite: string; texte_applicable: string; document?: PieceJointe | null }) => void;
 }) {
   const isNew = refEnEdition.mode === "new";
   const [form, setForm] = useState({
@@ -259,6 +265,8 @@ function ModalRef({ refEnEdition, onCancel, onSaveNew, onSaveUpdate }: {
     date: refEnEdition.date || new Date().toISOString().split("T")[0]!,
     date_debut_validite: refEnEdition.date_debut_validite || new Date().toISOString().split("T")[0]!,
     date_fin_validite: refEnEdition.date_fin_validite,
+    texte_applicable: refEnEdition.texte_applicable,
+    document: refEnEdition.document,
   });
   const [touched, setTouched] = useState<Record<string, boolean>>({});
 
@@ -279,9 +287,9 @@ function ModalRef({ refEnEdition, onCancel, onSaveNew, onSaveUpdate }: {
     setTouched({ numero: true, date: true, label: true, date_debut_validite: true });
     if (!formValide) return;
     if (isNew) {
-      onSaveNew({ code: form.code, categorie: form.categorie, label: form.label, titulaire: form.titulaire || null, numero: form.numero, date: form.date, actif: true, date_debut_validite: form.date_debut_validite, date_fin_validite: form.date_fin_validite });
+      onSaveNew({ code: form.code, categorie: form.categorie, label: form.label, titulaire: form.titulaire || null, numero: form.numero, date: form.date, actif: true, date_debut_validite: form.date_debut_validite, date_fin_validite: form.date_fin_validite, texte_applicable: form.texte_applicable, document: form.document });
     } else {
-      onSaveUpdate(refEnEdition.id!, { numero: form.numero, date: form.date, titulaire: form.titulaire || null, date_debut_validite: form.date_debut_validite, date_fin_validite: form.date_fin_validite });
+      onSaveUpdate(refEnEdition.id!, { numero: form.numero, date: form.date, titulaire: form.titulaire || null, date_debut_validite: form.date_debut_validite, date_fin_validite: form.date_fin_validite, texte_applicable: form.texte_applicable, document: form.document });
     }
   }
 
@@ -321,6 +329,22 @@ function ModalRef({ refEnEdition, onCancel, onSaveNew, onSaveUpdate }: {
             </div>
           </div>
           {!isNew && refEnEdition.categorie === "delegation" && <div><label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>Nouveau titulaire</label><input type="text" value={form.titulaire} onChange={(e) => f("titulaire", e.target.value)} /></div>}
+          <div>
+            <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>Extrait ou clause utile à proposer lors de la rédaction</label>
+            <textarea value={form.texte_applicable} onChange={(e) => f("texte_applicable", e.target.value)} rows={4} placeholder="Copier ici la disposition pertinente du texte municipal. Elle restera soumise à la vérification de l’agent." style={{ width: "100%", resize: "vertical" }} />
+          </div>
+          <div>
+            <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>Arrêté municipal source (PDF, 2 Mo maximum)</label>
+            <input type="file" accept="application/pdf,.pdf" onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (!file) return;
+              if (file.size > 2 * 1024 * 1024) { alert("Le PDF dépasse la taille maximale de 2 Mo."); event.target.value = ""; return; }
+              const reader = new FileReader();
+              reader.onload = () => setForm((current) => ({ ...current, document: { id: `refdoc_${Date.now()}`, nom: file.name, type: file.type || "application/pdf", taille: file.size, data: String(reader.result), date_ajout: new Date().toISOString() } }));
+              reader.readAsDataURL(file);
+            }} />
+            {form.document && <p style={{ fontSize: 11, margin: "5px 0 0" }}>{form.document.nom} <button type="button" className="btn-ghost" onClick={() => setForm((current) => ({ ...current, document: null }))}>Retirer</button></p>}
+          </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             <div>
               <label style={{ display: "block", fontSize: 12, fontWeight: 500, marginBottom: 4 }}>Valide a partir du</label>
@@ -477,7 +501,7 @@ function ModalImport({ onCancel, onImport }: {
         {mode === "choix" && (
           <div>
             <p style={{ fontSize: 13, color: "#6B6A60", margin: "0 0 16px" }}>
-              Importez vos arrêtés permanents existants pour qu'ils soient automatiquement cités dans les visas des futurs arrêtés.
+              Importez les références municipales existantes. Elles ne seront proposées dans un nouvel arrêté qu’après sélection par l’agent.
             </p>
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <button onClick={() => setMode("manuel")} style={{ display: "flex", alignItems: "center", gap: 12, padding: "14px 16px", border: "1px solid #E4E1D6", borderRadius: 8, background: "#FFFFFF", cursor: "pointer", textAlign: "left" }}>

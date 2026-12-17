@@ -4,7 +4,7 @@ import L from "leaflet";
 import { Pencil, Pentagon, MousePointer, Trash2, Check, Search, X, MapPin, Undo2, Zap, AlertTriangle, ArrowRightLeft } from "lucide-react";
 import { TYPES_IMPACT } from "@/data/types-impact";
 import { rechercherRues, type ResultatGeocodage } from "@/lib/geocodage";
-import type { CodeImpact, Troncon } from "@/types";
+import type { CodeImpact, Troncon, AnnotationCarte, TypeAnnotationCarte } from "@/types";
 
 interface NominatimResult {
   display_name: string;
@@ -24,7 +24,7 @@ interface AlerteAdjacente {
   distance: number;
 }
 
-type DrawMode = "select" | "line" | "polygon";
+type DrawMode = "select" | "line" | "polygon" | "annotation";
 
 interface Props {
   troncons: Troncon[];
@@ -39,6 +39,9 @@ interface Props {
   communeCodePostal?: string;
   /** Nom de la commune pour les recherches */
   communeNom?: string;
+  annotations?: AnnotationCarte[];
+  onAddAnnotation?: (annotation: AnnotationCarte) => void;
+  onRemoveAnnotation?: (id: string) => void;
 }
 
 const IMPACT_COULEURS: Record<string, string> = {};
@@ -75,6 +78,26 @@ function midpointIcon() {
   });
 }
 
+const ANNOTATION_INFO: Record<TypeAnnotationCarte, { label: string; symbole: string; couleur: string; forme: "point" | "ligne" }> = {
+  sens_course: { label: "Sens de la course", symbole: "➤", couleur: "#7C3AED", forme: "ligne" },
+  passage_secours: { label: "Passage secours", symbole: "S", couleur: "#047857", forme: "point" },
+  traversee_autorisee: { label: "Traversée autorisée", symbole: "T", couleur: "#0369A1", forme: "point" },
+  point_rassemblement: { label: "Point de rassemblement", symbole: "R", couleur: "#D97706", forme: "point" },
+  point_libre: { label: "Annotation libre", symbole: "•", couleur: "#334155", forme: "point" },
+};
+
+function getAnnotationInfo(type: TypeAnnotationCarte) { return ANNOTATION_INFO[type]!; }
+
+function annotationIcon(type: TypeAnnotationCarte, angle = 0) {
+  const info = getAnnotationInfo(type);
+  return L.divIcon({
+    className: "",
+    html: `<div title="${info.label}" style="width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${info.couleur};color:#fff;border:2px solid #fff;box-shadow:0 1px 5px #0006;font:bold 14px Arial;transform:rotate(${angle}deg)">${info.symbole}</div>`,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+  });
+}
+
 function MapFlyTo({ position, zoom }: { position: [number, number] | null; zoom?: number }) {
   const map = useMap();
   useEffect(() => {
@@ -88,23 +111,35 @@ function DrawHandler({
   points,
   setPoints,
   impact,
+  annotationType,
   onFinish,
+  onFinishAnnotation,
 }: {
   mode: DrawMode;
   points: [number, number][];
   setPoints: (p: [number, number][]) => void;
   impact: CodeImpact;
+  annotationType: TypeAnnotationCarte;
   onFinish: (pts: [number, number][], type: "LineString" | "Polygon") => void;
+  onFinishAnnotation: (type: TypeAnnotationCarte, pts: [number, number][]) => void;
 }) {
   useMapEvents({
     click(e) {
       if (mode === "select") return;
       const pt: [number, number] = [e.latlng.lng, e.latlng.lat];
+      if (mode === "annotation" && getAnnotationInfo(annotationType).forme === "point") {
+        onFinishAnnotation(annotationType, [pt]);
+        return;
+      }
       setPoints([...points, pt]);
     },
     dblclick(e) {
       if (mode === "select" || points.length < 2) return;
       e.originalEvent.preventDefault();
+      if (mode === "annotation") {
+        onFinishAnnotation(annotationType, points);
+        return;
+      }
       const geoType = mode === "polygon" ? "Polygon" : "LineString";
       let finalPts = [...points];
       if (mode === "polygon" && finalPts.length >= 3) {
@@ -114,12 +149,12 @@ function DrawHandler({
     },
   });
 
-  const col = couleur(impact);
+  const col = mode === "annotation" ? getAnnotationInfo(annotationType).couleur : couleur(impact);
   const latLngs = points.map((p) => [p[1], p[0]] as [number, number]);
 
   return (
     <>
-      {points.length >= 2 && mode === "line" && (
+      {points.length >= 2 && (mode === "line" || (mode === "annotation" && annotationType === "sens_course")) && (
         <Polyline positions={latLngs} pathOptions={{ color: col, weight: 5, opacity: 0.8, dashArray: "8 6" }} />
       )}
       {points.length >= 3 && mode === "polygon" && (
@@ -682,9 +717,10 @@ function AlertesPanel({ troncons }: { troncons: Troncon[] }) {
   );
 }
 
-export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact, onUpdateCoords, centre, rueInitiale, voiesInitiales, communeCodePostal, communeNom }: Props) {
+export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact, onUpdateCoords, centre, rueInitiale, voiesInitiales, communeCodePostal, communeNom, annotations = [], onAddAnnotation, onRemoveAnnotation }: Props) {
   const [mode, setMode] = useState<DrawMode>("select");
   const [currentImpact, setCurrentImpact] = useState<CodeImpact>("circulation_interdite");
+  const [annotationType, setAnnotationType] = useState<TypeAnnotationCarte>("passage_secours");
   const [drawPoints, setDrawPoints] = useState<[number, number][]>([]);
   const [searchTarget, setSearchTarget] = useState<[number, number] | null>(null);
   const [labelInput, setLabelInput] = useState("");
@@ -726,6 +762,19 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
       label: labelInput || (geoType === "Polygon" ? "Zone" : "Troncon"),
     };
     onAdd(t);
+    setDrawPoints([]);
+    setLabelInput("");
+    setMode("select");
+  }
+
+  function finishAnnotation(type: TypeAnnotationCarte, coords: [number, number][]) {
+    const defaultLabel = getAnnotationInfo(type).label;
+    onAddAnnotation?.({
+      id: `annotation_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      label: labelInput.trim() || defaultLabel,
+      coordonnees: coords,
+    });
     setDrawPoints([]);
     setLabelInput("");
     setMode("select");
@@ -915,6 +964,19 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
           >
             <Pentagon size={12} /> Dessiner une zone
           </button>
+          <button
+            onClick={() => { setMode("annotation"); setDrawPoints([]); }}
+            style={{
+              display: "flex", alignItems: "center", gap: 4, padding: "6px 12px",
+              borderRadius: 6, fontSize: 11, fontWeight: 500, cursor: "pointer",
+              background: mode === "annotation" ? "#1E3A5F" : "#FFFFFF",
+              color: mode === "annotation" ? "#FAFAF7" : "#1C1F1B",
+              border: `1px solid ${mode === "annotation" ? "#1E3A5F" : "#E4E1D6"}`,
+              fontFamily: "'IBM Plex Sans', sans-serif",
+            }}
+          >
+            <MapPin size={12} /> Annoter le plan
+          </button>
         </div>
 
         {/* Drawing controls */}
@@ -925,7 +987,9 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
             border: "1px solid #C8D6E5", flexWrap: "wrap",
           }}>
             <span style={{ fontSize: 11, color: "#1E3A5F", fontWeight: 500 }}>
-              {mode === "line" ? "Cliquez pour tracer · Double-clic pour terminer" : "Cliquez les sommets · Double-clic pour fermer"}
+              {mode === "annotation"
+                ? (getAnnotationInfo(annotationType).forme === "ligne" ? "Cliquez pour tracer le parcours dans le sens de la course · Double-clic pour terminer" : "Cliquez sur la carte pour placer le repère")
+                : mode === "line" ? "Cliquez pour tracer · Double-clic pour terminer" : "Cliquez les sommets · Double-clic pour fermer"}
             </span>
             <span style={{ fontSize: 11, color: "#6B6A60" }}>({drawPoints.length} point{drawPoints.length !== 1 ? "s" : ""})</span>
             <div style={{ marginLeft: "auto", display: "flex", gap: 5 }}>
@@ -934,11 +998,12 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
                   <Undo2 size={10} /> Annuler
                 </button>
               )}
-              {drawPoints.length >= 2 && (
+              {drawPoints.length >= 2 && (mode !== "annotation" || getAnnotationInfo(annotationType).forme === "ligne") && (
                 <button onClick={() => {
                   let finalPts = [...drawPoints];
                   if (mode === "polygon" && finalPts.length >= 3) finalPts = [...finalPts, finalPts[0]!];
-                  finishDraw(finalPts, mode === "polygon" ? "Polygon" : "LineString");
+                  if (mode === "annotation") finishAnnotation(annotationType, finalPts);
+                  else finishDraw(finalPts, mode === "polygon" ? "Polygon" : "LineString");
                 }} style={{ display: "flex", alignItems: "center", gap: 3, padding: "3px 8px", borderRadius: 4, fontSize: 10, background: "#2F6B4F", border: "none", cursor: "pointer", color: "#fff", fontWeight: 600, fontFamily: "'IBM Plex Sans', sans-serif" }}>
                   <Check size={10} /> Valider
                 </button>
@@ -951,7 +1016,7 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
         )}
 
         {/* Drawing settings */}
-        {isDrawing && (
+        {isDrawing && mode !== "annotation" && (
           <div style={{ display: "flex", gap: 8, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
               <label style={{ fontSize: 10, color: "#6B6A60" }}>Impact :</label>
@@ -979,6 +1044,17 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
           </div>
         )}
 
+        {mode === "annotation" && (
+          <div style={{ display: "flex", gap: 8, marginBottom: 10, alignItems: "center", flexWrap: "wrap" }}>
+            <label style={{ fontSize: 10, color: "#6B6A60" }}>Symbole :</label>
+            <select value={annotationType} onChange={(event) => { setAnnotationType(event.target.value as TypeAnnotationCarte); setDrawPoints([]); }} style={{ fontSize: 11, padding: "4px 8px", borderRadius: 4, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif" }}>
+              {Object.entries(ANNOTATION_INFO).map(([type, info]) => <option key={type} value={type}>{info.label}</option>)}
+            </select>
+            <label style={{ fontSize: 10, color: "#6B6A60" }}>Libellé :</label>
+            <input type="text" value={labelInput} onChange={(event) => setLabelInput(event.target.value)} placeholder={annotationType === "sens_course" ? "Ex. Parcours 5 km" : "Ex. Accès ambulance rue X"} style={{ fontSize: 11, padding: "4px 8px", borderRadius: 4, border: "1px solid #E4E1D6", width: 220, fontFamily: "'IBM Plex Sans', sans-serif" }} />
+          </div>
+        )}
+
         {/* Map */}
         <div style={{ border: "1px solid #E4E1D6", borderRadius: 8, overflow: "hidden", height: 420 }}>
           <MapContainer
@@ -1002,8 +1078,31 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
               points={drawPoints}
               setPoints={setDrawPoints}
               impact={currentImpact}
+              annotationType={annotationType}
               onFinish={finishDraw}
+              onFinishAnnotation={finishAnnotation}
             />
+
+            {annotations.map((annotation) => {
+              const info = getAnnotationInfo(annotation.type);
+              const positions = annotation.coordonnees.map(([lng, lat]) => [lat, lng] as [number, number]);
+              if (info.forme === "ligne" && positions.length >= 2) {
+                const arrowIndex = Math.floor((positions.length - 2) / 2);
+                const a = positions[arrowIndex]!;
+                const b = positions[arrowIndex + 1]!;
+                const angle = Math.atan2(-(b[0] - a[0]), b[1] - a[1]) * 180 / Math.PI;
+                return <span key={annotation.id}>
+                  <Polyline positions={positions} pathOptions={{ color: info.couleur, weight: 5, opacity: 0.9, dashArray: "10 5", lineCap: "round" }}>
+                    <Popup><strong>{annotation.label}</strong><br />{info.label}</Popup>
+                  </Polyline>
+                  <Marker position={[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]} icon={annotationIcon(annotation.type, angle)} />
+                </span>;
+              }
+              const [lng, lat] = annotation.coordonnees[0]!;
+              return <Marker key={annotation.id} position={[lat, lng]} icon={annotationIcon(annotation.type)}>
+                <Popup><strong>{annotation.label}</strong><br />{info.label}</Popup>
+              </Marker>;
+            })}
 
             {/* Existing drawn shapes */}
             {existingShapes.map((t) => {
@@ -1110,6 +1209,13 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
                   <span style={{ fontSize: 9, color: "#6B6A60" }}>{ti.label}</span>
                 </div>
               ))}
+              {[...new Set(annotations.map((annotation) => annotation.type))].map((type) => {
+                const info = getAnnotationInfo(type);
+                return <div key={type} style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 2 }}>
+                  <span style={{ width: 14, height: 14, borderRadius: "50%", background: info.couleur, color: "#fff", display: "inline-flex", alignItems: "center", justifyContent: "center", fontSize: 8, fontWeight: 700 }}>{info.symbole}</span>
+                  <span style={{ fontSize: 9, color: "#6B6A60" }}>{info.label}</span>
+                </div>;
+              })}
             </div>
           </MapContainer>
         </div>
@@ -1211,6 +1317,24 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
               </div>
             );
           })}
+        </div>
+
+        <div style={{ marginTop: 12, paddingTop: 10, borderTop: "1px solid #E4E1D6" }}>
+          <p style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.1em", color: "#6B6A60", margin: "0 0 7px" }}>
+            Annotations du plan ({annotations.length})
+          </p>
+          {annotations.length === 0
+            ? <p style={{ fontSize: 10, color: "#A6A399", margin: 0 }}>Aucun repère ajouté. Utilisez « Annoter le plan ».</p>
+            : <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+              {annotations.map((annotation) => {
+                const info = getAnnotationInfo(annotation.type);
+                return <div key={annotation.id} style={{ display: "flex", gap: 6, alignItems: "center", background: "#FFFFFF", border: "1px solid #E4E1D6", borderRadius: 5, padding: "6px 7px" }}>
+                  <span style={{ width: 20, height: 20, flex: "0 0 20px", borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", background: info.couleur, color: "white", fontWeight: 700, fontSize: 11 }}>{info.symbole}</span>
+                  <span style={{ flex: 1, fontSize: 10, color: "#1C1F1B" }}><strong>{annotation.label}</strong><br /><span style={{ color: "#6B6A60" }}>{info.label}</span></span>
+                  <button type="button" title="Retirer cette annotation" onClick={() => onRemoveAnnotation?.(annotation.id)} style={{ border: 0, background: "none", color: "#A6A399", cursor: "pointer", padding: 2 }}><Trash2 size={12} /></button>
+                </div>;
+              })}
+            </div>}
         </div>
 
         {troncons.some((t) => t.impact === "circulation_interdite") && (

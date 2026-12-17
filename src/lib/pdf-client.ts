@@ -76,11 +76,65 @@ function buildArticleDeviationHtml(arrete: Arrete): string {
 }
 
 function buildAnnexeHtml(arrete: Arrete): string {
-  if (arrete.donnees_formulaire?.["deviation"] !== true) return "";
-  return `<div class="article" style="margin-top:18pt;border:1px solid #D9730D;padding:8pt;">
-    <p class="article-titre">Annexe à joindre avant signature : plan de déviation</p>
-    <p class="article-contenu">Le présent PDF ne contient pas le plan de déviation. Joindre le plan correspondant à l'itinéraire décrit dans l'arrêté avant signature et mise en œuvre.</p>
-  </div>`;
+  const traces = arrete.troncons.filter((t) => t.coordonnees && t.coordonnees.length >= 2 &&
+    t.coordonnees.every(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat)));
+  const annotations = (arrete.annotations_carte ?? []).filter((a) => a.coordonnees.length >= (a.type === "sens_course" ? 2 : 1));
+  if (traces.length === 0 && annotations.length === 0) return "";
+
+  const coordinates = [...traces.flatMap((t) => t.coordonnees ?? []), ...annotations.flatMap((a) => a.coordonnees)];
+  const cosLat = Math.cos((coordinates.reduce((sum, p) => sum + p[1], 0) / coordinates.length * Math.PI) / 180);
+  const projected = coordinates.map(([lng, lat]) => [lng * cosLat, -lat] as [number, number]);
+  const minX = Math.min(...projected.map((p) => p[0]));
+  const maxX = Math.max(...projected.map((p) => p[0]));
+  const minY = Math.min(...projected.map((p) => p[1]));
+  const maxY = Math.max(...projected.map((p) => p[1]));
+  const pad = 36;
+  const scale = Math.min(728 / Math.max(maxX - minX, 0.00005), 448 / Math.max(maxY - minY, 0.00005));
+  const x = (lng: number) => pad + (lng * cosLat - minX) * scale + (728 - (maxX - minX) * scale) / 2;
+  const y = (lat: number) => pad + (-lat - minY) * scale + (448 - (maxY - minY) * scale) / 2;
+  const colors: Record<string, string> = {
+    circulation_interdite: "#B91C1C", stationnement_interdit: "#D9730D", deviation: "#7C3AED",
+    zone_reservee: "#0369A1", passage_maintenu: "#2F6B4F", alternat: "#92400E",
+  };
+  const traceSvg = traces.map((trace) => {
+    const points = trace.coordonnees ?? [];
+    const d = points.map(([lng, lat], index) => `${index === 0 ? "M" : "L"} ${x(lng).toFixed(1)} ${y(lat).toFixed(1)}`).join(" ");
+    const color = colors[trace.impact] ?? "#475569";
+    const shape = trace.geometrie_type === "Polygon"
+      ? `<path d="${d} Z" fill="${color}" fill-opacity="0.2" stroke="${color}" stroke-width="3"/>`
+      : `<path d="${d}" fill="none" stroke="white" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    const middle = points[Math.floor((points.length - 1) / 2)]!;
+    return `${shape}<text x="${x(middle[0]) + 5}" y="${y(middle[1]) - 8}" font-size="12" font-weight="bold" fill="#1C1F1B">${escapeHtml(trace.label || trace.voie_id)}</text>`;
+  }).join("");
+  const symbols: Record<string, { label: string; symbol: string; color: string }> = {
+    sens_course: { label: "Sens de course", symbol: "➤", color: "#7C3AED" },
+    passage_secours: { label: "Passage secours", symbol: "S", color: "#047857" },
+    traversee_autorisee: { label: "Traversée autorisée", symbol: "T", color: "#0369A1" },
+    point_rassemblement: { label: "Point de rassemblement", symbol: "R", color: "#D97706" },
+    point_libre: { label: "Annotation", symbol: "•", color: "#334155" },
+  };
+  const annotationSvg = annotations.map((annotation) => {
+    const style = symbols[annotation.type] ?? symbols.point_libre!;
+    if (annotation.type === "sens_course") {
+      const d = annotation.coordonnees.map(([lng, lat], index) => `${index === 0 ? "M" : "L"} ${x(lng).toFixed(1)} ${y(lat).toFixed(1)}`).join(" ");
+      const [lng, lat] = annotation.coordonnees[annotation.coordonnees.length - 1]!;
+      return `<path d="${d}" fill="none" stroke="${style.color}" stroke-width="5" stroke-dasharray="9 5" marker-end="url(#arrow)"/><text x="${x(lng) + 8}" y="${y(lat) - 8}" font-size="11" fill="${style.color}">${escapeHtml(annotation.label || style.label)}</text>`;
+    }
+    const [lng, lat] = annotation.coordonnees[0]!;
+    return `<circle cx="${x(lng)}" cy="${y(lat)}" r="13" fill="${style.color}" stroke="white" stroke-width="2"/><text x="${x(lng)}" y="${y(lat) + 4}" text-anchor="middle" font-size="12" font-weight="bold" fill="white">${style.symbol}</text><text x="${x(lng) + 17}" y="${y(lat) + 4}" font-size="11" fill="#1C1F1B">${escapeHtml(annotation.label || style.label)}</text>`;
+  }).join("");
+  return `<section class="annexe-plan">
+    <h2>ANNEXE — PLAN DES VOIES ET ZONES CONCERNÉES</h2>
+    <p>${escapeHtml(arrete.commune ?? "Commune")} — ${escapeHtml(arrete.titre)}</p>
+    <svg viewBox="0 0 800 520" role="img" aria-label="Plan schématique des voies concernées">
+      <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7C3AED"/></marker></defs>
+      <rect x="1" y="1" width="798" height="518" rx="8" fill="#F7F8F5" stroke="#D8D5C8"/>
+      ${traceSvg}${annotationSvg}
+      <text x="768" y="34" text-anchor="middle" font-size="18" font-weight="bold" fill="#1E3A5F">N</text>
+      <path d="M768 42 L760 62 L768 56 L776 62 Z" fill="#1E3A5F"/>
+    </svg>
+    <p class="annexe-note">Plan schématique établi à partir des tracés saisis dans l’application. Vérifier la lisibilité et la concordance avec le terrain avant signature.</p>
+  </section>`;
 }
 
 function buildAvantSignatureAlert(arrete: Arrete): string {
@@ -348,7 +402,10 @@ export function ouvrirApercuPdf(
 ): void {
   const commune = extraireNomCommune(nomCommune);
   const refsActives = references.filter((r) => r.actif);
-  const referencesLocales = refsActives.filter((r) => r.categorie !== "base_legale");
+  const referencesLocales = arrete.references_locales_snapshot?.length
+    ? arrete.references_locales_snapshot
+    : refsActives.filter((r) => r.categorie !== "base_legale" &&
+        (!arrete.references_locales_ids || arrete.references_locales_ids.includes(r.id)));
   const arretePoliceCirculation = ["circulation_interdite", "travaux", "alternat"].includes(arrete.type_code) &&
     arrete.troncons.some((t) => ["circulation_interdite", "alternat"].includes(t.impact));
   const motifTravaux = arrete.type_code === "travaux" ||
@@ -376,7 +433,7 @@ export function ouvrirApercuPdf(
 
   const visasHtml = [
     ...visasNationaux,
-    ...referencesLocales.map((r) => `<p class="visa">VU ${escapeHtml(r.label)} (n° ${escapeHtml(r.numero)} du ${formatDateFr(r.date)}) ;</p>`),
+    ...referencesLocales.map((r) => `<p class="visa">VU ${escapeHtml(r.label)} (n° ${escapeHtml(r.numero)} du ${formatDateFr(r.date)})${r.texte_applicable ? ` — ${escapeHtml(r.texte_applicable)}` : ""} ;</p>`),
   ].join("\n");
 
   const voiesDetailHtml = buildArticleVoiesHtml(arrete.troncons, arrete.voies);
@@ -571,6 +628,19 @@ export function ouvrirApercuPdf(
   .article-contenu li {
     margin: 2pt 0;
   }
+  .annexe-plan {
+    margin-top: 20pt;
+    break-before: page;
+    page-break-before: always;
+  }
+  .annexe-plan h2 {
+    color: #1E3A5F;
+    font: bold 14pt Arial, sans-serif;
+    margin-bottom: 5pt;
+  }
+  .annexe-plan > p { font: 9pt Arial, sans-serif; color: #6B6A60; margin-bottom: 8pt; }
+  .annexe-plan svg { display: block; width: 100%; max-height: 225mm; }
+  .annexe-plan .annexe-note { margin-top: 8pt; font-style: italic; }
   .resume-faits {
     margin: 8pt 0 18pt;
     padding: 10pt 12pt;
