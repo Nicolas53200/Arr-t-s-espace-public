@@ -320,7 +320,8 @@ export default function CartePubliquePage() {
     return CENTRE_DEPARTEMENT;
   }, [communeFiltre, communesAvecArretes]);
 
-  const zoom = communeFiltre ? 16 : 11;
+  // Show the commune and its surroundings when a commune is selected.
+  const zoom = communeFiltre ? 12 : 11;
 
   const isEmpty = tousArretes.length === 0;
 
