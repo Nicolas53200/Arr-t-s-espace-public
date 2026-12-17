@@ -195,10 +195,10 @@ function buildResumeHtml(arrete: Arrete): string {
 
   return `<section class="resume-faits" aria-label="Résumé de la mesure">
     <h2>EN BREF</h2>
-    <p><strong>QUOI</strong><span>${escapeHtml(quoi || arrete.titre)}</span></p>
-    <p><strong>OÙ</strong><span>${escapeHtml(voies || "Lieu à préciser")}</span></p>
-    <p><strong>COMBIEN DE TEMPS</strong><span>Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}</span></p>
-    <p><strong>POURQUOI</strong><span>${escapeHtml(pourquoi || arrete.titre)}</span></p>
+    <p><strong>MESURE</strong><span>${escapeHtml(quoi || arrete.titre)}</span></p>
+    <p><strong>LIEU CONCERNÉ</strong><span>${escapeHtml(voies || "Lieu à préciser")}</span></p>
+    <p><strong>PÉRIODE D’APPLICATION</strong><span>Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}</span></p>
+    <p><strong>MOTIF</strong><span>${escapeHtml(pourquoi || arrete.titre)}</span></p>
   </section>`;
 }
 
@@ -434,11 +434,29 @@ export function ouvrirApercuPdf(
     text-align: center;
     margin-bottom: 20pt;
   }
+  .header.has-logo {
+    display: flex;
+    align-items: center;
+    gap: 14pt;
+    text-align: left;
+  }
+  .header.has-logo .header-infos {
+    flex: 1;
+  }
   .logo-mairie {
     max-height: 60pt;
     max-width: 120pt;
     margin-bottom: 8pt;
     object-fit: contain;
+  }
+  .header.has-logo .logo-mairie {
+    flex: 0 0 34mm;
+    max-width: 34mm;
+    max-height: 24mm;
+    margin: 0;
+  }
+  .header.has-logo .republique {
+    text-align: left;
   }
   .header .republique {
     font-size: 10pt;
@@ -701,13 +719,15 @@ export function ouvrirApercuPdf(
   <button onclick="window.print()">Imprimer</button>
 </div>
 <div class="page">
-  <div class="header">
+  <div class="header${tenant?.logo ? " has-logo" : ""}">
     ${logoHtml}
-    <div class="republique">Republique Francaise</div>
-    ${deviseHtml}
-    <div class="commune">Mairie de ${escapeHtml(commune)}</div>
-    ${adresseHtml}
-    ${contactHtml ? `<div class="contact-mairie">${contactHtml}</div>` : ""}
+    <div class="header-infos">
+      <div class="republique">Republique Francaise</div>
+      ${deviseHtml}
+      <div class="commune">Mairie de ${escapeHtml(commune)}</div>
+      ${adresseHtml}
+      ${contactHtml ? `<div class="contact-mairie">${contactHtml}</div>` : ""}
+    </div>
   </div>
 
   <hr class="separator">
