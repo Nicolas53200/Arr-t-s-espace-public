@@ -97,7 +97,10 @@ function buildAvantSignatureAlert(arrete: Arrete): string {
   if (!String(donnees["responsable_signalisation"] ?? "").trim()) {
     aCompleter.push("désigner le responsable de la signalisation temporaire");
   }
-  if (arrete.troncons.some((t) => !t.label?.trim() || /^(voie|tronçon|segment)(?:\s+\d+)?$/i.test(t.label.trim()))) {
+  if (arrete.troncons.some((t) => {
+    const nomVoie = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "";
+    return !nomVoie.trim() || /^(voie|tronçon|segment)(?:\s+\d+)?$/i.test(nomVoie.trim());
+  })) {
     aCompleter.push("nommer précisément chaque voie ou tronçon concerné");
   }
   if (donnees["deviation"] === true && !String(donnees["itineraire_deviation"] ?? "").trim() &&
