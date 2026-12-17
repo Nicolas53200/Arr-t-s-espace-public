@@ -30,8 +30,7 @@ export interface ContenuJuridique {
 
 const CONSIDERANTS_BASE: Record<string, string[]> = {
   circulation_interdite: [
-    "qu'il est nécessaire de réglementer temporairement la circulation sur la voie publique afin de garantir la sécurité des usagers",
-    "que les impératifs de sécurité et de commodité de passage imposent l'interdiction temporaire de la circulation sur les voies concernées",
+    "qu'il convient de limiter temporairement la circulation sur la portion de voie précisément désignée au présent arrêté, pendant la période indiquée",
   ],
   stationnement_interdit: [
     "qu'il convient de réglementer temporairement le stationnement sur la voie publique",
@@ -96,10 +95,7 @@ const CONSIDERANTS_BASE: Record<string, string[]> = {
 // ──── Dérogations par type ────
 
 const DEROGATIONS_BASE: Record<string, string[]> = {
-  circulation_interdite: [
-    "Véhicules de secours (SDIS, SAMU, police, gendarmerie)",
-    "Riverains sur présentation d'un justificatif de domicile",
-  ],
+  circulation_interdite: [],
   travaux: [
     "Véhicules de secours (SDIS, SAMU, police, gendarmerie)",
     "Riverains sur présentation d'un justificatif de domicile",
@@ -222,8 +218,14 @@ export function genererContenuJuridique(ctx: ContexteArrete): ContenuJuridique {
   // Ajouter des considérants selon les impacts
   const considerants = [...considerantsBase];
   const hasStationnement = ctx.impacts.includes("stationnement_interdit");
-  const hasCirculation = ctx.impacts.includes("circulation_interdite");
   const hasDeviation = ctx.impacts.includes("deviation");
+
+  if (ctx.type_code === "circulation_interdite") {
+    const justification = String(ctx.valeurs["justification_fermeture"] ?? "").trim();
+    if (justification) {
+      considerants.push(`que la fermeture totale est justifiée par les circonstances suivantes : ${justification}`);
+    }
+  }
 
   // Si un arrêté de type manifestation a du stationnement interdit, l'expliciter
   if (hasStationnement && !["stationnement_interdit"].includes(ctx.type_code)) {
@@ -239,13 +241,22 @@ export function genererContenuJuridique(ctx: ContexteArrete): ContenuJuridique {
     );
   }
 
-  // Dérogations
+  // Les exceptions de circulation sont choisies explicitement : ne pas autoriser les riverains par défaut.
   const derogationsBase = DEROGATIONS_BASE[ctx.type_code] ?? [];
   const derogations = [...derogationsBase];
+  if (ctx.type_code === "circulation_interdite") {
+    const acces = String(ctx.valeurs["acces_derogatoire"] ?? "");
+    if (acces === "Véhicules de secours et de sécurité seulement") {
+      derogations.push("Véhicules de secours et de sécurité");
+    } else if (acces === "Secours et véhicules de chantier") {
+      derogations.push("Véhicules de secours et de sécurité", "Véhicules affectés au chantier, uniquement pour les besoins des travaux");
+    } else if (acces === "Secours, chantier et riverains") {
+      derogations.push("Véhicules de secours et de sécurité", "Véhicules affectés au chantier, uniquement pour les besoins des travaux", "Riverains pour la desserte de leur propriété, selon les conditions fixées par la signalisation et le chantier");
+    }
+  }
 
-  // Fourrière recommandée si stationnement interdit ou manifestation/marché/piétonnisation
+  // La fourrière ne s'applique que lorsqu'une interdiction de stationnement est prévue.
   const recommanderFourriere = hasStationnement ||
-    hasCirculation ||
     ["manifestation", "manifestation_sportive", "marche", "pietonnisation"].includes(ctx.type_code);
 
   // Recours recommandé pour les arrêtés longs ou de grande envergure
