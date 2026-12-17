@@ -28,7 +28,7 @@ if [[ -n "$(git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" status --porcelai
 fi
 
 git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" fetch --depth 1 origin "${SOURCE_BRANCH}"
-git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" merge --ff-only FETCH_HEAD
+git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" checkout -B "${SOURCE_BRANCH}" FETCH_HEAD
 chown -R "${APP_NAME}:${APP_NAME}" "${APP_DIR}"
 runuser -u "${APP_NAME}" -- env PATH="${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" npm --prefix "${APP_DIR}" ci
 runuser -u "${APP_NAME}" -- env PATH="${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" npm --prefix "${APP_DIR}" run build
