@@ -69,7 +69,7 @@ export async function startServer(): Promise<void> {
   }
   await runMigrations();
   await createBootstrapAccountIfConfigured();
-  const server = app.listen(PORT, () => {
+  const server = app.listen(PORT, "127.0.0.1", () => {
     console.log(`Serveur Actes360 démarré sur le port ${PORT}`);
   });
   const shutdown = () => server.close(() => void closePool());
