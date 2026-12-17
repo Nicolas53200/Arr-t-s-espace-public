@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { ENV } from "@/config/env";
 import { TenantProvider } from "@/contexts/TenantContext";
 import { AuthProvider } from "@/contexts/AuthContext";
 import { ArretesProvider } from "@/contexts/ArretesContext";
@@ -62,7 +63,7 @@ export default function App() {
                       <Routes>
                         {/* Public routes */}
                         <Route path="bienvenue" element={<LandingPage />} />
-                        <Route path="super-admin" element={<SuperAdminPage />} />
+        <Route path="super-admin" element={ENV.USE_MOCK ? <SuperAdminPage /> : <Navigate to="/bienvenue" replace />} />
                         <Route path="login" element={<LoginPage />} />
                         <Route path="carte-publique" element={<CartePubliquePage />} />
                         <Route path="flux" element={<FluxPage />} />

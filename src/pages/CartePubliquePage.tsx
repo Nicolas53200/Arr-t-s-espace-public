@@ -320,7 +320,8 @@ export default function CartePubliquePage() {
     return CENTRE_DEPARTEMENT;
   }, [communeFiltre, communesAvecArretes]);
 
-  const zoom = communeFiltre ? 16 : 11;
+  // Show the commune and its surroundings when a commune is selected.
+  const zoom = communeFiltre ? 12 : 11;
 
   const isEmpty = tousArretes.length === 0;
 
@@ -599,8 +600,8 @@ export default function CartePubliquePage() {
             zoomControl={true}
           >
             <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a>'
-              url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
               maxZoom={19}
             />
 

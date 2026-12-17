@@ -3,7 +3,16 @@ import jwt from "jsonwebtoken";
 import type { AuthenticatedRequest, AuthenticatedUser } from "../types.js";
 import type { Role } from "../../src/types/auth.js";
 
-const JWT_SECRET = process.env.JWT_SECRET || "dev-secret-arretes-saas";
+const DEV_JWT_SECRET = "dev-only-not-for-production";
+
+function jwtSecret(): string {
+  const secret = process.env.JWT_SECRET;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("JWT_SECRET doit être défini en production.");
+  }
+  return DEV_JWT_SECRET;
+}
 
 /**
  * Middleware d'authentification JWT.
@@ -29,7 +38,7 @@ export function requireAuth(
   const token = authHeader.slice(7);
 
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as AuthenticatedUser;
+    const decoded = jwt.verify(token, jwtSecret()) as AuthenticatedUser;
     req.user = decoded;
     next();
   } catch {
@@ -87,7 +96,7 @@ export function signToken(user: AuthenticatedUser): string {
       role: user.role,
       tenant_id: user.tenant_id,
     },
-    JWT_SECRET,
+    jwtSecret(),
     { expiresIn: "8h" }
   );
 }

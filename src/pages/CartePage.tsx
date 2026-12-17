@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, Filter, Eye, Clock, X, Calendar, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Globe, ExternalLink } from "lucide-react";
 import { useArretes } from "@/contexts/ArretesContext";
@@ -13,16 +13,35 @@ import StatCard from "@/components/common/StatCard";
 import CarteLeaflet from "@/components/carte/CarteLeaflet";
 import type { Arrete, CodeTypeArrete } from "@/types";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { geocoderCommune } from "@/lib/geocodage";
 
 export default function CartePage() {
   const navigate = useNavigate();
   const { actifs, arretes } = useArretes();
-  const { tenant } = useTenant();
+  const { tenant, updateTenant } = useTenant();
+  const [centreGeocode, setCentreGeocode] = useState<[number, number] | undefined>(tenant.centre_geo);
   const [filtreTypes, setFiltreTypes] = useState<Set<string>>(new Set());
   const [arreteSelectionne, setArreteSelectionne] = useState<Arrete | null>(null);
   const [showFuturs, setShowFuturs] = useState(true);
   const [calendrierOuvert, setCalendrierOuvert] = useState(false);
   const isMobile = useMediaQuery("(max-width: 768px)");
+
+  // Les comptes créés côté serveur n'ont pas toujours de coordonnées enregistrées.
+  // Dans ce cas, centrer la carte sur la commune du compte puis mémoriser le résultat.
+  useEffect(() => {
+    let active = true;
+    if (tenant.centre_geo) {
+      setCentreGeocode(tenant.centre_geo);
+      return () => { active = false; };
+    }
+    if (!tenant.nom || !tenant.code_postal) return;
+    void geocoderCommune(tenant.nom, tenant.code_postal).then((centre) => {
+      if (!active || !centre) return;
+      setCentreGeocode(centre);
+      updateTenant({ centre_geo: centre });
+    });
+    return () => { active = false; };
+  }, [tenant.id, tenant.nom, tenant.code_postal, tenant.centre_geo, updateTenant]);
 
   const arretesAffiches = useMemo(() => {
     return actifs.filter((a) => {
@@ -106,7 +125,7 @@ export default function CartePage() {
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 320px", gap: 18, alignItems: "start" }}>
         <CarteLeaflet
           arretes={arretesAffiches}
-          centre={tenant.centre_geo}
+          centre={centreGeocode}
           onSelectArrete={setArreteSelectionne}
           arreteSelectionne={arreteSelectionne}
         />

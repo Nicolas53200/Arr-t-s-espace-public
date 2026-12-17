@@ -18,6 +18,7 @@ import {
 } from "@/lib/registre";
 import { ENV } from "@/config/env";
 import { ArretesService } from "@/services/arretes.service";
+import { useAuth } from "@/contexts/AuthContext";
 
 type ArretesAction =
   | { type: "ADD"; arrete: Arrete }
@@ -81,11 +82,12 @@ interface ArretesProviderProps {
 }
 
 export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
-  const shouldUseMock = useMock ?? !ENV.USE_MOCK ? true : false;
+  const shouldUseMock = useMock ?? ENV.USE_MOCK;
   const { tenant } = useTenant();
+  const { isAuthenticated } = useAuth();
   const tenantId = tenant.id;
 
-  const [arretes, dispatch] = useReducer(
+  const [arretes, dispatchReducer] = useReducer(
     arretesReducer,
     tenantId,
     (tid) => getArretesRegistre(tid),
@@ -95,24 +97,24 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
 
   // Recharger quand le tenant change
   useEffect(() => {
-    dispatch({ type: "SET_ALL", arretes: getArretesRegistre(tenantId) });
-  }, [tenantId]);
+    dispatchReducer({ type: "SET_ALL", arretes: shouldUseMock ? getArretesRegistre(tenantId) : [] });
+  }, [tenantId, shouldUseMock]);
 
   // Persister dans le registre à chaque modification
   useEffect(() => {
-    if (tenantId && tenantId !== "aucun") {
+    if (shouldUseMock && tenantId && tenantId !== "aucun") {
       sauvegarderArretes(tenantId, arretes);
     }
-  }, [arretes, tenantId]);
+  }, [arretes, tenantId, shouldUseMock]);
 
   const chargerDepuisApi = useCallback(async () => {
-    if (shouldUseMock) return;
+    if (shouldUseMock || !isAuthenticated) return;
     setLoading(true);
     setError(null);
     try {
       const response = await ArretesService.lister();
       if (response.success) {
-        dispatch({ type: "SET_ALL", arretes: response.data });
+        dispatchReducer({ type: "SET_ALL", arretes: response.data });
       } else {
         setError(response.error ?? "Erreur lors du chargement des arretes");
       }
@@ -123,7 +125,35 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
     } finally {
       setLoading(false);
     }
-  }, [shouldUseMock]);
+  }, [shouldUseMock, isAuthenticated]);
+
+  const dispatch = useCallback<React.Dispatch<ArretesAction>>((action) => {
+    dispatchReducer(action);
+    if (shouldUseMock || !isAuthenticated || action.type === "SET_ALL") return;
+    const operation = action.type === "ADD"
+      ? ArretesService.creer(action.arrete)
+      : action.type === "UPDATE" && action.updates.statut === "abroge"
+        ? ArretesService.abroger(action.id, action.updates.arrete_abrogation?.motif ?? "Abrogation")
+        : action.type === "UPDATE"
+          ? ArretesService.modifier(action.id, action.updates)
+          : ArretesService.transition(action.id, action.nouveauStatut, action.auteur, action.commentaire);
+    void operation.then((response) => {
+      if (response.success && response.data) {
+        const canonical = response.data;
+        if (action.type === "ADD") {
+          dispatchReducer({ type: "UPDATE", id: action.arrete.id, updates: canonical });
+        } else {
+          dispatchReducer({ type: "UPDATE", id: action.id, updates: canonical });
+        }
+      } else {
+        setError(response.error ?? "L'enregistrement dans la base a échoué.");
+        void chargerDepuisApi();
+      }
+    }).catch((err: unknown) => {
+      setError(err instanceof Error ? err.message : "L'enregistrement dans la base a échoué.");
+      void chargerDepuisApi();
+    });
+  }, [shouldUseMock, isAuthenticated, chargerDepuisApi]);
 
   useEffect(() => {
     void chargerDepuisApi();

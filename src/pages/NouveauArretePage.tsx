@@ -18,6 +18,7 @@ import { TYPES_ARRETE } from "@/data/types-arrete";
 import { TYPES_IMPACT } from "@/data/types-impact";
 import { VOIES } from "@/data/voies";
 import { getCommunes } from "@/lib/registre";
+import { ENV } from "@/config/env";
 import { genNum } from "@/lib/arrete";
 import ChampFormulaire from "@/components/formulaire/ChampFormulaire";
 import RecurrenceSelector from "@/components/formulaire/RecurrenceSelector";
@@ -26,7 +27,7 @@ import CarteApercu from "@/components/carte/CarteApercu";
 import SignaturePad from "@/components/formulaire/SignaturePad";
 import PiecesJointes from "@/components/formulaire/PiecesJointes";
 import { getModeles, sauvegarderModele, supprimerModele } from "@/lib/modeles";
-import type { Arrete, TypeArrete, Phase, Troncon, CodeImpact, ArticlePersonnalise, Recurrence, PieceJointe, ModeleArrete } from "@/types";
+import type { Arrete, TypeArrete, Phase, Troncon, CodeImpact, ArticlePersonnalise, Recurrence, PieceJointe, ModeleArrete, AnnotationCarte } from "@/types";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { validerChamp } from "@/lib/validation";
 import type { RegleValidation } from "@/lib/validation";
@@ -63,7 +64,22 @@ export default function NouveauArretePage() {
   const { logAction } = useAudit();
   const { user } = useAuth();
   const { dispatch: notifDispatch } = useNotifications();
-  const COMMUNES = useMemo(() => getCommunes(), []);
+  const COMMUNES = useMemo(() => {
+    const communeTenant = {
+      id: tenant.id,
+      nom: tenant.nom.replace(/^Ville de /i, ""),
+      code_postal: tenant.code_postal,
+    };
+
+    // In production, the authenticated tenant is authoritative. The local
+    // registry only exists in mock mode and is empty for server-backed users.
+    if (!ENV.USE_MOCK) return tenant.id === "aucun" ? [] : [communeTenant];
+
+    const communes = getCommunes();
+    return communes.some((commune) => commune.id === tenant.id)
+      ? communes
+      : [communeTenant, ...communes];
+  }, [tenant.id, tenant.nom, tenant.code_postal]);
 
   const arreteExistant = id ? arretes.find((a) => a.id === id) : null;
   const typeInitial = arreteExistant ? TYPES_ARRETE.find((t) => t.code === arreteExistant.type_code) : null;
@@ -140,6 +156,40 @@ export default function NouveauArretePage() {
   );
   const [modeles, setModeles] = useState<ModeleArrete[]>(() => getModeles());
   const [showModeles, setShowModeles] = useState(false);
+  const referencesLocalesActives = references.filter((ref) => ref.actif && ref.categorie !== "base_legale");
+  const referencesLocalesInitialisees = useRef(false);
+  const [referencesLocalesIds, setReferencesLocalesIds] = useState<string[]>(
+    () => arreteExistant?.references_locales_ids ?? arreteExistant?.references_locales_snapshot?.map((ref) => ref.id) ?? [],
+  );
+  const [annotationsCarte, setAnnotationsCarte] = useState<AnnotationCarte[]>(() => arreteExistant?.annotations_carte ?? []);
+  const [referencesLocalesOverrides, setReferencesLocalesOverrides] = useState<Record<string, boolean>>({});
+  const referenceSuggereePourType = (categorie: string) => {
+    if (categorie === "delegation") return true;
+    if (typeArrete?.code?.includes("stationnement")) return categorie === "stationnement";
+    if (["circulation_interdite", "alternat", "travaux", "manifestation", "manifestation_sportive", "marche", "pietonnisation", "zone_30"].includes(typeArrete?.code ?? "")) return categorie === "circulation";
+    return false;
+  };
+
+  useEffect(() => {
+    if (!typeArrete || referencesLocalesActives.length === 0) return;
+    const savedIds = arreteExistant?.references_locales_ids ?? arreteExistant?.references_locales_snapshot?.map((ref) => ref.id);
+    if (!referencesLocalesInitialisees.current) {
+      if (savedIds) {
+        const saved = new Set(savedIds);
+        setReferencesLocalesIds(savedIds);
+        setReferencesLocalesOverrides(Object.fromEntries(referencesLocalesActives
+          .filter((ref) => saved.has(ref.id) !== referenceSuggereePourType(ref.categorie))
+          .map((ref) => [ref.id, saved.has(ref.id)])));
+      } else {
+        setReferencesLocalesIds(referencesLocalesActives.filter((ref) => referenceSuggereePourType(ref.categorie)).map((ref) => ref.id));
+      }
+      referencesLocalesInitialisees.current = true;
+      return;
+    }
+    setReferencesLocalesIds(referencesLocalesActives
+      .filter((ref) => referencesLocalesOverrides[ref.id] ?? referenceSuggereePourType(ref.categorie))
+      .map((ref) => ref.id));
+  }, [typeArrete?.code, references]);
 
   /* ---- Guard "modifications non sauvegardees" ---- */
   const [sauvegarde, setSauvegarde] = useState(false);
@@ -457,6 +507,9 @@ export default function NouveauArretePage() {
       clause_fourriere: clauseFourriere,
       clause_recours: clauseRecours,
       perimetre: perimetre.trim() || undefined,
+      references_locales_ids: referencesLocalesIds,
+      references_locales_snapshot: references.filter((ref) => ref.actif && referencesLocalesIds.includes(ref.id)).map(({ id, label, numero, date, texte_applicable }) => ({ id, label, numero, date, texte_applicable })),
+      annotations_carte: annotationsCarte,
     };
     const nomAuteur = user?.nom ?? "Agent";
 
@@ -488,6 +541,9 @@ export default function NouveauArretePage() {
       clause_fourriere: clauseFourriere,
       clause_recours: clauseRecours,
       perimetre: perimetre.trim() || undefined,
+      references_locales_ids: referencesLocalesIds,
+      references_locales_snapshot: references.filter((ref) => ref.actif && referencesLocalesIds.includes(ref.id)).map(({ id, label, numero, date, texte_applicable }) => ({ id, label, numero, date, texte_applicable })),
+      annotations_carte: annotationsCarte,
     };
 
     const nomAuteur = user?.nom ?? "Agent";
@@ -696,10 +752,23 @@ export default function NouveauArretePage() {
               onChange={(e) => setCommuneId(e.target.value)}
               style={{ width: "100%", fontSize: 12, padding: "7px 10px", borderRadius: 5, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif", background: "#FFFFFF" }}
             >
+              {COMMUNES.length === 0 && (
+                <option value="" disabled>Commune non associée au compte</option>
+              )}
               {COMMUNES.map((c) => (
                 <option key={c.id} value={c.id}>{c.nom}</option>
               ))}
             </select>
+            {!ENV.USE_MOCK && COMMUNES.length === 1 && (
+              <p style={{ fontSize: 10, color: "#6B6A60", margin: "4px 0 0" }}>
+                Commune définie par le compte connecté.
+              </p>
+            )}
+            {!ENV.USE_MOCK && COMMUNES.length === 0 && (
+              <p style={{ fontSize: 10, color: "#B91C1C", margin: "4px 0 0" }}>
+                Aucune commune n’est associée à ce compte. Contactez l’administrateur.
+              </p>
+            )}
           </div>
           {arreteExistant && (
             <div style={{ marginBottom: 12 }}>
@@ -1185,7 +1254,7 @@ export default function NouveauArretePage() {
       {etape === 2 && typeArrete && !publie && (
         <div>
           <h2 className="fd" style={{ fontSize: 20, marginBottom: 4 }}>Voies & impacts</h2>
-          <p style={{ color: "#6B6A60", fontSize: 12, marginBottom: 10 }}>Tracez les rues ou dessinez des zones directement sur la carte.</p>
+          <p style={{ color: "#6B6A60", fontSize: 12, marginBottom: 10 }}>Tracez les rues et zones, puis ajoutez le sens de course, les accès secours, les traversées autorisées ou vos propres annotations. Ces éléments figureront dans l’annexe du PDF.</p>
           {typeArrete.multi_phases && (
             <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginBottom: 10 }}>
               {phases.map((ph, i) => <button key={ph.id} onClick={() => setPhaseActive(i)} className={`phase-tab${phaseActive === i ? " active" : ""}`} style={{ padding: "4px 10px", fontSize: 11 }}>{ph.label} · {ph.troncons.length} voie{ph.troncons.length !== 1 ? "s" : ""}</button>)}
@@ -1196,6 +1265,9 @@ export default function NouveauArretePage() {
           )}
           <CarteDessin
             troncons={phaseActuelle.troncons}
+            annotations={annotationsCarte}
+            onAddAnnotation={(annotation) => setAnnotationsCarte((prev) => [...prev, annotation])}
+            onRemoveAnnotation={(annotationId) => setAnnotationsCarte((prev) => prev.filter((annotation) => annotation.id !== annotationId))}
             rueInitiale=""
             voiesInitiales={voiesDeclarees.filter((v) => v.nom.length >= 3).map((v) => ({ nom: v.nom, impact: v.impact, touteRue: v.touteRue, debut: v.debut, fin: v.fin }))}
             centre={tenant.centre_geo}
@@ -1395,6 +1467,7 @@ export default function NouveauArretePage() {
                   date_fin: phases[phases.length - 1]?.date_fin || "",
                   commune: COMMUNES.find((c) => c.id === communeId)?.nom ?? "",
                   commune_id: communeId,
+                  donnees_formulaire: { ...valeurs },
                   voies: tv,
                   troncons: tronconsFlatMap,
                   versions: [],
@@ -1408,6 +1481,9 @@ export default function NouveauArretePage() {
                   recurrence,
                   signature,
                   pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined,
+                  references_locales_ids: referencesLocalesIds,
+                  references_locales_snapshot: references.filter((ref) => ref.actif && referencesLocalesIds.includes(ref.id)).map(({ id, label, numero, date, texte_applicable }) => ({ id, label, numero, date, texte_applicable })),
+                  annotations_carte: annotationsCarte,
                 };
                 ouvrirApercuPdf(apercu, references, tenant.nom, tenant.code_postal, tenant);
               }} style={{ fontSize: 12 }}><FileText size={12} />Apercu PDF</button>
@@ -1420,6 +1496,32 @@ export default function NouveauArretePage() {
               </button>
             </div>
           </div>
+           <section style={{ border: "1px solid #D8D5C8", borderRadius: 8, background: "#FFFFFF", padding: 14, marginBottom: 10 }}>
+             <p style={{ fontWeight: 600, fontSize: 12, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 5 }}>
+               <Scale size={12} color="#7C3AED" /> Références municipales applicables
+             </p>
+             <p style={{ fontSize: 11, color: "#6B6A60", margin: "0 0 8px" }}>
+               Les textes correspondant au type choisi sont cochés par défaut. Vous pouvez les retirer ou en ajouter. Les références retenues seront figées avec cet arrêté.
+             </p>
+             {referencesLocalesActives.length === 0
+               ? <p style={{ margin: 0, fontSize: 11, color: "#92400E" }}>Aucun arrêté municipal actif n’est enregistré. Ajoutez les textes de la commune dans le menu « Références ».</p>
+               : <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                 {referencesLocalesActives.map((ref) => (
+                   <label key={ref.id} style={{ display: "flex", gap: 8, alignItems: "flex-start", padding: "8px 9px", border: "1px solid #E4E1D6", borderRadius: 6, cursor: "pointer" }}>
+                     <input type="checkbox" checked={referencesLocalesIds.includes(ref.id)} onChange={(event) => {
+                       const checked = event.target.checked;
+                       setReferencesLocalesIds((ids) => checked ? [...new Set([...ids, ref.id])] : ids.filter((id) => id !== ref.id));
+                       setReferencesLocalesOverrides((overrides) => ({ ...overrides, [ref.id]: checked }));
+                     }} style={{ marginTop: 2 }} />
+                     <span style={{ fontSize: 11, color: "#1C1F1B" }}>
+                       <strong>{ref.label}</strong> — n° {ref.numero}, du {ref.date}
+                       {referenceSuggereePourType(ref.categorie) && <span style={{ marginLeft: 6, color: "#5B21B6", fontSize: 10, fontWeight: 600 }}>Incluse par défaut pour ce type</span>}
+                       {ref.texte_applicable && <span style={{ display: "block", marginTop: 3, color: "#6B6A60" }}>Disposition enregistrée : {ref.texte_applicable}</span>}
+                     </span>
+                   </label>
+                 ))}
+               </div>}
+           </section>
         </div>
       )}
 
@@ -1444,3 +1546,4 @@ export default function NouveauArretePage() {
     </div>
   );
 }
+

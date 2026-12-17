@@ -2,7 +2,10 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowRight, Shield, FileText, Map, BarChart3, Settings, X, Lock } from "lucide-react";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
-import { validerCodeAcces } from "@/lib/registre";
+import { getTenant, validerCodeAcces } from "@/lib/registre";
+import { ENV } from "@/config/env";
+import { apiClient } from "@/services/api-client";
+import type { ApiResponse, TenantInfo } from "@/types";
 
 const CODE_SUPERADMIN = "IGNISNOVA";
 
@@ -15,24 +18,32 @@ export default function LandingPage() {
   const [codeSuperAdmin, setCodeSuperAdmin] = useState("");
   const [erreurSuperAdmin, setErreurSuperAdmin] = useState("");
 
-  function handleAcces() {
+  async function handleAcces() {
     const upper = code.trim().toUpperCase();
     if (!upper) {
       setErreur("Veuillez entrer votre code d'acces");
       return;
     }
-    const tenantId = validerCodeAcces(upper);
-    if (tenantId) {
-      localStorage.setItem("acces_tenant", tenantId);
+    try {
+      const tenant = ENV.USE_MOCK
+        ? (() => {
+            const tenantId = validerCodeAcces(upper);
+            if (!tenantId) return null;
+            return getTenant(tenantId);
+          })()
+        : (await apiClient.get<ApiResponse<TenantInfo>>("/public/tenant", { params: { code: upper } })).data;
+      if (!tenant) throw new Error("Code d'acces invalide. Contactez votre administrateur.");
+      localStorage.setItem("tenant_config", JSON.stringify(tenant));
+      localStorage.setItem("acces_tenant", tenant.id);
       localStorage.setItem("acces_code", upper);
       navigate("/login");
-    } else {
-      setErreur("Code d'acces invalide. Contactez votre administrateur.");
+    } catch (error) {
+      setErreur(error instanceof Error ? error.message : "Code d'acces invalide. Contactez votre administrateur.");
     }
   }
 
   function handleSuperAdmin() {
-    if (codeSuperAdmin.trim().toUpperCase() === CODE_SUPERADMIN) {
+    if (ENV.USE_MOCK && codeSuperAdmin.trim().toUpperCase() === CODE_SUPERADMIN) {
       localStorage.setItem("superadmin_auth", "true");
       navigate("/super-admin");
     } else {
@@ -54,13 +65,13 @@ export default function LandingPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: 36, objectFit: "contain" }} />
         </div>
-        <button
+        {ENV.USE_MOCK && <button
           onClick={() => setShowSuperAdmin(true)}
           style={{ background: "none", border: "none", cursor: "pointer", color: "#A6A399", padding: 6, borderRadius: 4, display: "flex", alignItems: "center" }}
           title="Administration plateforme"
         >
           <Settings size={18} />
-        </button>
+        </button>}
       </div>
 
       {/* Hero */}
@@ -167,7 +178,7 @@ export default function LandingPage() {
       </div>
 
       {/* Modal Super Admin */}
-      {showSuperAdmin && (
+      {ENV.USE_MOCK && showSuperAdmin && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 1000 }} onClick={() => setShowSuperAdmin(false)}>
           <div style={{ background: "#FFFFFF", borderRadius: 12, padding: 28, width: "100%", maxWidth: 380, boxShadow: "0 20px 60px rgba(0,0,0,0.15)" }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }}>

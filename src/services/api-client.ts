@@ -105,11 +105,19 @@ function buildHeaders(): Record<string, string> {
   return headers;
 }
 
-async function handleResponse<T>(response: Response): Promise<T> {
+async function handleResponse<T>(
+  response: Response,
+  options: { redirectOnUnauthorized?: boolean } = {},
+): Promise<T> {
   if (response.status === 401) {
-    clearAuth();
-    window.location.href = "/login";
-    throw new ApiError("Non authentifié", 401);
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    if (options.redirectOnUnauthorized !== false) {
+      clearAuth();
+      if (window.location.pathname !== "/login") {
+        window.location.href = "/login";
+      }
+    }
+    throw new ApiError(body?.error || "Non authentifié", 401, body);
   }
 
   if (response.status === 403) {
@@ -152,7 +160,11 @@ async function request<T>(
     init.body = JSON.stringify(body);
   }
   const response = await fetch(url, init);
-  return handleResponse<T>(response);
+  return handleResponse<T>(response, {
+    // A bad password is a normal login response; it should be shown on the
+    // login screen rather than triggering a navigation back to that screen.
+    redirectOnUnauthorized: path !== "/auth/login",
+  });
 }
 
 export const apiClient = {

@@ -78,6 +78,8 @@ CREATE TABLE references_permanentes (
   date_debut_validite DATE,
   date_fin_validite   DATE,
   historique          JSONB NOT NULL DEFAULT '[]'::jsonb,
+  texte_applicable    TEXT,
+  document            JSONB,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );

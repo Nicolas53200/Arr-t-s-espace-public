@@ -5,6 +5,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { ROUTES } from "@/config/routes";
 import { getCollectivites } from "@/lib/registre";
+import { ENV } from "@/config/env";
 
 export default function LoginPage() {
   const { login, isAuthenticated } = useAuth();
@@ -15,6 +16,12 @@ export default function LoginPage() {
   const [chargement, setChargement] = useState(false);
 
   const nomTenant = useMemo(() => {
+    if (!ENV.USE_MOCK) {
+      try {
+        const saved = localStorage.getItem("tenant_config");
+        if (saved) return (JSON.parse(saved) as { nom?: string }).nom ?? "Collectivité";
+      } catch { /* configuration invalide : afficher le libellé générique */ }
+    }
     const tenantId = localStorage.getItem("acces_tenant");
     if (!tenantId) return "Collectivité";
     const collectivites = getCollectivites();

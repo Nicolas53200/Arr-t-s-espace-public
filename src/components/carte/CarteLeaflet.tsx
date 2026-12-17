@@ -24,7 +24,8 @@ interface CarteLeafletProps {
 }
 
 const CENTRE_VILLE: [number, number] = [47.6565, -2.7570];
-const ZOOM_DEFAUT = 16;
+// The tenant map should open at commune scale rather than street scale.
+const ZOOM_DEFAUT = 13;
 
 function SuivreCentre({ centre }: { centre: [number, number] }) {
   const map = useMap();
@@ -236,8 +237,8 @@ export default function CarteLeaflet({
       >
         <SuivreCentre centre={centre} />
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/">OpenStreetMap</a>'
-          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
           maxZoom={19}
         />
         {featureCollection.features.length > 0 && (

@@ -1,6 +1,7 @@
 import { createContext, useContext, useState, useCallback, useMemo, type ReactNode } from "react";
 import type { TenantInfo } from "@/types";
 import { getTenants, getTenant } from "@/lib/registre";
+import { ENV } from "@/config/env";
 
 interface TenantContextValue {
   tenant: TenantInfo;
@@ -29,6 +30,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
         if (parsed.id) {
           const fromRegistre = getTenant(parsed.id);
           if (fromRegistre) return { ...fromRegistre, ...parsed };
+          if (!ENV.USE_MOCK) return { ...TENANT_VIDE, ...parsed };
         }
       } catch { /* ignore */ }
     }
@@ -56,7 +58,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     });
   }, []);
 
-  const availableTenants = useMemo(() => getTenants(), []);
+  const availableTenants = useMemo(() => ENV.USE_MOCK ? getTenants() : [tenant], [tenant]);
 
   return (
     <TenantContext.Provider

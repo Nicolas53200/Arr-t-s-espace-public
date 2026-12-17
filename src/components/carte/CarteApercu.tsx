@@ -496,9 +496,11 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
           zoom={14}
           style={{ height: "100%", width: "100%", minHeight: 300 }}
           zoomControl={false}
-          attributionControl={false}
         >
-          <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
+          <TileLayer
+            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          />
           <InitView centre={defaultCenter} />
           <FitVoies voies={localisees} centre={centre} />
 

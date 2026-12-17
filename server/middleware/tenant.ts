@@ -1,38 +1,36 @@
 import type { Response, NextFunction } from "express";
 import type { AuthenticatedRequest } from "../types.js";
-import { TENANTS_MOCK } from "../../src/data/tenants.mock.js";
 
 /**
  * Middleware d'extraction du tenant.
- * Extrait le header X-Tenant-ID, vérifie son existence
- * dans la base de tenants, et l'attache à la requête.
+ * Le tenant provient du jeton signé. L'en-tête peut seulement confirmer
+ * ce tenant ; le client ne peut pas sélectionner une autre collectivité.
  */
 export function extractTenant(
   req: AuthenticatedRequest,
   res: Response,
   next: NextFunction
 ): void {
-  const tenantId = req.headers["x-tenant-id"] as string | undefined;
-
-  if (!tenantId) {
+  const authenticatedTenantId = req.user?.tenant_id;
+  if (!authenticatedTenantId) {
     res.status(400).json({
       data: null,
       success: false,
-      error: "Header X-Tenant-ID manquant",
+      error: "Collectivité absente du jeton d'authentification",
     });
     return;
   }
 
-  const tenant = TENANTS_MOCK.find((t) => t.id === tenantId);
-  if (!tenant) {
-    res.status(404).json({
+  const requestedTenantId = req.headers["x-tenant-id"] as string | undefined;
+  if (requestedTenantId && requestedTenantId !== authenticatedTenantId) {
+    res.status(403).json({
       data: null,
       success: false,
-      error: `Tenant inconnu : ${tenantId}`,
+      error: "Accès interdit à cette collectivité",
     });
     return;
   }
 
-  req.tenantId = tenantId;
+  req.tenantId = authenticatedTenantId;
   next();
 }

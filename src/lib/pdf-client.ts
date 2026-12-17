@@ -76,11 +76,65 @@ function buildArticleDeviationHtml(arrete: Arrete): string {
 }
 
 function buildAnnexeHtml(arrete: Arrete): string {
-  if (arrete.donnees_formulaire?.["deviation"] !== true) return "";
-  return `<div class="article" style="margin-top:18pt;border:1px solid #D9730D;padding:8pt;">
-    <p class="article-titre">Annexe à joindre avant signature : plan de déviation</p>
-    <p class="article-contenu">Le présent PDF ne contient pas le plan de déviation. Joindre le plan correspondant à l'itinéraire décrit dans l'arrêté avant signature et mise en œuvre.</p>
-  </div>`;
+  const traces = arrete.troncons.filter((t) => t.coordonnees && t.coordonnees.length >= 2 &&
+    t.coordonnees.every(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat)));
+  const annotations = (arrete.annotations_carte ?? []).filter((a) => a.coordonnees.length >= (a.type === "sens_course" ? 2 : 1));
+  if (traces.length === 0 && annotations.length === 0) return "";
+
+  const coordinates = [...traces.flatMap((t) => t.coordonnees ?? []), ...annotations.flatMap((a) => a.coordonnees)];
+  const cosLat = Math.cos((coordinates.reduce((sum, p) => sum + p[1], 0) / coordinates.length * Math.PI) / 180);
+  const projected = coordinates.map(([lng, lat]) => [lng * cosLat, -lat] as [number, number]);
+  const minX = Math.min(...projected.map((p) => p[0]));
+  const maxX = Math.max(...projected.map((p) => p[0]));
+  const minY = Math.min(...projected.map((p) => p[1]));
+  const maxY = Math.max(...projected.map((p) => p[1]));
+  const pad = 36;
+  const scale = Math.min(728 / Math.max(maxX - minX, 0.00005), 448 / Math.max(maxY - minY, 0.00005));
+  const x = (lng: number) => pad + (lng * cosLat - minX) * scale + (728 - (maxX - minX) * scale) / 2;
+  const y = (lat: number) => pad + (-lat - minY) * scale + (448 - (maxY - minY) * scale) / 2;
+  const colors: Record<string, string> = {
+    circulation_interdite: "#B91C1C", stationnement_interdit: "#D9730D", deviation: "#7C3AED",
+    zone_reservee: "#0369A1", passage_maintenu: "#2F6B4F", alternat: "#92400E",
+  };
+  const traceSvg = traces.map((trace) => {
+    const points = trace.coordonnees ?? [];
+    const d = points.map(([lng, lat], index) => `${index === 0 ? "M" : "L"} ${x(lng).toFixed(1)} ${y(lat).toFixed(1)}`).join(" ");
+    const color = colors[trace.impact] ?? "#475569";
+    const shape = trace.geometrie_type === "Polygon"
+      ? `<path d="${d} Z" fill="${color}" fill-opacity="0.2" stroke="${color}" stroke-width="3"/>`
+      : `<path d="${d}" fill="none" stroke="white" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
+    const middle = points[Math.floor((points.length - 1) / 2)]!;
+    return `${shape}<text x="${x(middle[0]) + 5}" y="${y(middle[1]) - 8}" font-size="12" font-weight="bold" fill="#1C1F1B">${escapeHtml(trace.label || trace.voie_id)}</text>`;
+  }).join("");
+  const symbols: Record<string, { label: string; symbol: string; color: string }> = {
+    sens_course: { label: "Sens de course", symbol: "➤", color: "#7C3AED" },
+    passage_secours: { label: "Passage secours", symbol: "S", color: "#047857" },
+    traversee_autorisee: { label: "Traversée autorisée", symbol: "T", color: "#0369A1" },
+    point_rassemblement: { label: "Point de rassemblement", symbol: "R", color: "#D97706" },
+    point_libre: { label: "Annotation", symbol: "•", color: "#334155" },
+  };
+  const annotationSvg = annotations.map((annotation) => {
+    const style = symbols[annotation.type] ?? symbols.point_libre!;
+    if (annotation.type === "sens_course") {
+      const d = annotation.coordonnees.map(([lng, lat], index) => `${index === 0 ? "M" : "L"} ${x(lng).toFixed(1)} ${y(lat).toFixed(1)}`).join(" ");
+      const [lng, lat] = annotation.coordonnees[annotation.coordonnees.length - 1]!;
+      return `<path d="${d}" fill="none" stroke="${style.color}" stroke-width="5" stroke-dasharray="9 5" marker-end="url(#arrow)"/><text x="${x(lng) + 8}" y="${y(lat) - 8}" font-size="11" fill="${style.color}">${escapeHtml(annotation.label || style.label)}</text>`;
+    }
+    const [lng, lat] = annotation.coordonnees[0]!;
+    return `<circle cx="${x(lng)}" cy="${y(lat)}" r="13" fill="${style.color}" stroke="white" stroke-width="2"/><text x="${x(lng)}" y="${y(lat) + 4}" text-anchor="middle" font-size="12" font-weight="bold" fill="white">${style.symbol}</text><text x="${x(lng) + 17}" y="${y(lat) + 4}" font-size="11" fill="#1C1F1B">${escapeHtml(annotation.label || style.label)}</text>`;
+  }).join("");
+  return `<section class="annexe-plan">
+    <h2>ANNEXE — PLAN DES VOIES ET ZONES CONCERNÉES</h2>
+    <p>${escapeHtml(arrete.commune ?? "Commune")} — ${escapeHtml(arrete.titre)}</p>
+    <svg viewBox="0 0 800 520" role="img" aria-label="Plan schématique des voies concernées">
+      <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7C3AED"/></marker></defs>
+      <rect x="1" y="1" width="798" height="518" rx="8" fill="#F7F8F5" stroke="#D8D5C8"/>
+      ${traceSvg}${annotationSvg}
+      <text x="768" y="34" text-anchor="middle" font-size="18" font-weight="bold" fill="#1E3A5F">N</text>
+      <path d="M768 42 L760 62 L768 56 L776 62 Z" fill="#1E3A5F"/>
+    </svg>
+    <p class="annexe-note">Plan schématique établi à partir des tracés saisis dans l’application. Vérifier la lisibilité et la concordance avec le terrain avant signature.</p>
+  </section>`;
 }
 
 function buildAvantSignatureAlert(arrete: Arrete): string {
@@ -93,6 +147,9 @@ function buildAvantSignatureAlert(arrete: Arrete): string {
   }
   if (!String(donnees["justification_fermeture"] ?? "").trim()) {
     aCompleter.push("motiver concrètement la nécessité de la fermeture totale");
+  }
+  if (!String(donnees["acces_derogatoire"] ?? "").trim()) {
+    aCompleter.push("préciser les éventuelles dérogations d’accès");
   }
   if (!String(donnees["responsable_signalisation"] ?? "").trim()) {
     aCompleter.push("désigner le responsable de la signalisation temporaire");
@@ -147,14 +204,56 @@ function extraireNomCommune(nomTenant: string): string {
 
 function buildConsiderantsHtml(arrete: Arrete): string {
   const custom = arrete.considerants?.filter((c) => c.trim().length > 0) ?? [];
-  if (custom.length > 0) {
-    return custom
-      .map((c) => `<p class="considerant">CONSIDERANT ${escapeHtml(c)} ;</p>`)
-      .join("\n");
+  const donnees = arrete.donnees_formulaire ?? {};
+  const considerants = custom.length > 0
+    ? [...custom]
+    : [
+        "la nécessité de réglementer la circulation et/ou le stationnement sur la voie publique",
+        "les impératifs de sécurité et de commodité de passage",
+      ];
+  const motif = String(donnees["motif"] ?? "").trim();
+  const justification = String(donnees["justification_fermeture"] ?? "").trim();
+  const ajouts = [
+    motif ? `que la mesure répond au motif suivant : ${motif}` : "",
+    justification ? `que la fermeture est rendue nécessaire par les éléments suivants : ${justification}` : "",
+  ].filter(Boolean);
+
+  for (const ajout of ajouts) {
+    const contenu = ajout.toLocaleLowerCase("fr-FR");
+    if (!considerants.some((c) => c.toLocaleLowerCase("fr-FR").includes(contenu))) {
+      considerants.push(ajout);
+    }
   }
-  // Considérants par défaut
-  return `<p class="considerant">La necessite de reglementer la circulation et/ou le stationnement sur la voie publique ;</p>
-  <p class="considerant">Les imperatifs de securite et de commodite de passage ;</p>`;
+
+  return considerants
+    .map((c) => `<p class="considerant">CONSIDÉRANT ${escapeHtml(c)} ;</p>`)
+    .join("\n");
+}
+
+function buildResumeHtml(arrete: Arrete): string {
+  const donnees = arrete.donnees_formulaire ?? {};
+  const portee = String(donnees["portee_vehicules"] ?? "").trim();
+  const motif = String(donnees["motif"] ?? "").trim();
+  const justification = String(donnees["justification_fermeture"] ?? "").trim();
+  const voies = arrete.troncons.length > 0
+    ? [...new Set(arrete.troncons.map((t) => {
+        const nom = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "Voie à préciser";
+        const segment = t.segment_debut && t.segment_fin
+          ? `du n° ${t.segment_debut} au n° ${t.segment_fin}`
+          : "toute la rue";
+        return `${nom} (${segment})`;
+      }))].join(" ; ")
+    : arrete.voies.join(" ; ");
+  const quoi = [arrete.type_label, portee].filter(Boolean).join(" — ");
+  const pourquoi = [motif, justification].filter(Boolean).join(" — ");
+
+  return `<section class="resume-faits" aria-label="Résumé de la mesure">
+    <h2>EN BREF</h2>
+    <p><strong>MESURE</strong><span>${escapeHtml(quoi || arrete.titre)}</span></p>
+    <p><strong>LIEU CONCERNÉ</strong><span>${escapeHtml(voies || "Lieu à préciser")}</span></p>
+    <p><strong>PÉRIODE D’APPLICATION</strong><span>Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}</span></p>
+    <p><strong>MOTIF</strong><span>${escapeHtml(pourquoi || arrete.titre)}</span></p>
+  </section>`;
 }
 
 function buildArticlesHtml(
@@ -197,7 +296,7 @@ function buildArticlesHtml(
     if (responsable) {
       html += `<div class="article">
         <p class="article-titre">Article ${articleNum} — Signalisation temporaire</p>
-        <p class="article-contenu">${escapeHtml(responsable)} est chargé de mettre en place, maintenir et retirer la signalisation temporaire correspondant aux mesures du présent arrêté.</p>
+        <p class="article-contenu">${escapeHtml(responsable)} assure la mise en place, le maintien et le retrait de la signalisation temporaire correspondant aux mesures du présent arrêté.</p>
       </div>\n`;
       articleNum++;
     }
@@ -215,15 +314,20 @@ function buildArticlesHtml(
   }
 
   // Article — Dérogations (si renseignées)
-  const derogationsValides = arrete.derogations?.filter((d) => d.trim().length > 0) ?? [];
-  if (derogationsValides.length > 0) {
+  const accesChoisi = String(arrete.donnees_formulaire?.["acces_derogatoire"] ?? "").trim();
+  const derogationsSaisies = arrete.derogations?.filter((d) => d.trim().length > 0) ?? [];
+  const derogationsValides = [...new Set([
+    ...derogationsSaisies,
+    ...(accesChoisi && accesChoisi !== "Aucune dérogation" ? [accesChoisi] : []),
+  ])];
+  if (derogationsValides.length > 0 || accesChoisi === "Aucune dérogation") {
     html += `<div class="article">
     <p class="article-titre">Article ${articleNum} — Acces derogatoire</p>
     <div class="article-contenu">
-      <p>Par derogation aux articles precedents, l'acces au perimetre reglemente reste autorise aux :</p>
-      <ul>
-        ${derogationsValides.map((d) => `<li>${escapeHtml(d)}</li>`).join("\n        ")}
-      </ul>
+      ${derogationsValides.length > 0
+        ? `<p>Par dérogation aux articles précédents, l’accès au périmètre réglementé reste autorisé aux :</p>
+           <ul>${derogationsValides.map((d) => `<li>${escapeHtml(d)}</li>`).join("\n           ")}</ul>`
+        : "<p>Aucune dérogation d’accès n’est prévue.</p>"}
     </div>
   </div>\n`;
     articleNum++;
@@ -298,7 +402,10 @@ export function ouvrirApercuPdf(
 ): void {
   const commune = extraireNomCommune(nomCommune);
   const refsActives = references.filter((r) => r.actif);
-  const referencesLocales = refsActives.filter((r) => r.categorie !== "base_legale");
+  const referencesLocales = arrete.references_locales_snapshot?.length
+    ? arrete.references_locales_snapshot
+    : refsActives.filter((r) => r.categorie !== "base_legale" &&
+        (!arrete.references_locales_ids || arrete.references_locales_ids.includes(r.id)));
   const arretePoliceCirculation = ["circulation_interdite", "travaux", "alternat"].includes(arrete.type_code) &&
     arrete.troncons.some((t) => ["circulation_interdite", "alternat"].includes(t.impact));
   const motifTravaux = arrete.type_code === "travaux" ||
@@ -326,7 +433,7 @@ export function ouvrirApercuPdf(
 
   const visasHtml = [
     ...visasNationaux,
-    ...referencesLocales.map((r) => `<p class="visa">VU ${escapeHtml(r.label)} (n° ${escapeHtml(r.numero)} du ${formatDateFr(r.date)}) ;</p>`),
+    ...referencesLocales.map((r) => `<p class="visa">VU ${escapeHtml(r.label)} (n° ${escapeHtml(r.numero)} du ${formatDateFr(r.date)})${r.texte_applicable ? ` — ${escapeHtml(r.texte_applicable)}` : ""} ;</p>`),
   ].join("\n");
 
   const voiesDetailHtml = buildArticleVoiesHtml(arrete.troncons, arrete.voies);
@@ -384,11 +491,29 @@ export function ouvrirApercuPdf(
     text-align: center;
     margin-bottom: 20pt;
   }
+  .header.has-logo {
+    display: flex;
+    align-items: center;
+    gap: 14pt;
+    text-align: left;
+  }
+  .header.has-logo .header-infos {
+    flex: 1;
+  }
   .logo-mairie {
     max-height: 60pt;
     max-width: 120pt;
     margin-bottom: 8pt;
     object-fit: contain;
+  }
+  .header.has-logo .logo-mairie {
+    flex: 0 0 34mm;
+    max-width: 34mm;
+    max-height: 24mm;
+    margin: 0;
+  }
+  .header.has-logo .republique {
+    text-align: left;
   }
   .header .republique {
     font-size: 10pt;
@@ -502,6 +627,45 @@ export function ouvrirApercuPdf(
   }
   .article-contenu li {
     margin: 2pt 0;
+  }
+  .annexe-plan {
+    margin-top: 20pt;
+    break-before: page;
+    page-break-before: always;
+  }
+  .annexe-plan h2 {
+    color: #1E3A5F;
+    font: bold 14pt Arial, sans-serif;
+    margin-bottom: 5pt;
+  }
+  .annexe-plan > p { font: 9pt Arial, sans-serif; color: #6B6A60; margin-bottom: 8pt; }
+  .annexe-plan svg { display: block; width: 100%; max-height: 225mm; }
+  .annexe-plan .annexe-note { margin-top: 8pt; font-style: italic; }
+  .resume-faits {
+    margin: 8pt 0 18pt;
+    padding: 10pt 12pt;
+    border: 1px solid #C8D6E5;
+    border-left: 4px solid #1E3A5F;
+    background: #F4F7FA;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .resume-faits h2 {
+    margin: 0 0 6pt;
+    color: #1E3A5F;
+    font: bold 9pt Arial, sans-serif;
+    letter-spacing: 0.1em;
+  }
+  .resume-faits p {
+    display: flex;
+    gap: 8pt;
+    margin: 3pt 0;
+    font-size: 10pt;
+  }
+  .resume-faits strong {
+    flex: 0 0 34mm;
+    color: #1E3A5F;
+    font: bold 8pt Arial, sans-serif;
   }
   .signature {
     text-align: right;
@@ -625,13 +789,15 @@ export function ouvrirApercuPdf(
   <button onclick="window.print()">Imprimer</button>
 </div>
 <div class="page">
-  <div class="header">
+  <div class="header${tenant?.logo ? " has-logo" : ""}">
     ${logoHtml}
-    <div class="republique">Republique Francaise</div>
-    ${deviseHtml}
-    <div class="commune">Mairie de ${escapeHtml(commune)}</div>
-    ${adresseHtml}
-    ${contactHtml ? `<div class="contact-mairie">${contactHtml}</div>` : ""}
+    <div class="header-infos">
+      <div class="republique">Republique Francaise</div>
+      ${deviseHtml}
+      <div class="commune">Mairie de ${escapeHtml(commune)}</div>
+      ${adresseHtml}
+      ${contactHtml ? `<div class="contact-mairie">${contactHtml}</div>` : ""}
+    </div>
   </div>
 
   <hr class="separator">
@@ -642,6 +808,8 @@ export function ouvrirApercuPdf(
     <div class="titre">${escapeHtml(arrete.titre)}</div>
     <div class="type-label">Type : ${escapeHtml(arrete.type_label)}</div>
   </div>
+
+  ${buildResumeHtml(arrete)}
 
   <p class="maire">${escapeHtml(titreMaire.toUpperCase())} DE ${escapeHtml(commune.toUpperCase())},</p>
 
@@ -693,3 +861,4 @@ export function ouvrirApercuPdf(
     fenetre.document.close();
   }
 }
+
