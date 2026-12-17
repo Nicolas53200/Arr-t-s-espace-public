@@ -18,6 +18,7 @@ import { TYPES_ARRETE } from "@/data/types-arrete";
 import { TYPES_IMPACT } from "@/data/types-impact";
 import { VOIES } from "@/data/voies";
 import { getCommunes } from "@/lib/registre";
+import { ENV } from "@/config/env";
 import { genNum } from "@/lib/arrete";
 import ChampFormulaire from "@/components/formulaire/ChampFormulaire";
 import RecurrenceSelector from "@/components/formulaire/RecurrenceSelector";
@@ -63,7 +64,22 @@ export default function NouveauArretePage() {
   const { logAction } = useAudit();
   const { user } = useAuth();
   const { dispatch: notifDispatch } = useNotifications();
-  const COMMUNES = useMemo(() => getCommunes(), []);
+  const COMMUNES = useMemo(() => {
+    const communeTenant = {
+      id: tenant.id,
+      nom: tenant.nom.replace(/^Ville de /i, ""),
+      code_postal: tenant.code_postal,
+    };
+
+    // In production, the authenticated tenant is authoritative. The local
+    // registry only exists in mock mode and is empty for server-backed users.
+    if (!ENV.USE_MOCK) return tenant.id === "aucun" ? [] : [communeTenant];
+
+    const communes = getCommunes();
+    return communes.some((commune) => commune.id === tenant.id)
+      ? communes
+      : [communeTenant, ...communes];
+  }, [tenant.id, tenant.nom, tenant.code_postal]);
 
   const arreteExistant = id ? arretes.find((a) => a.id === id) : null;
   const typeInitial = arreteExistant ? TYPES_ARRETE.find((t) => t.code === arreteExistant.type_code) : null;
@@ -696,10 +712,23 @@ export default function NouveauArretePage() {
               onChange={(e) => setCommuneId(e.target.value)}
               style={{ width: "100%", fontSize: 12, padding: "7px 10px", borderRadius: 5, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif", background: "#FFFFFF" }}
             >
+              {COMMUNES.length === 0 && (
+                <option value="" disabled>Commune non associée au compte</option>
+              )}
               {COMMUNES.map((c) => (
                 <option key={c.id} value={c.id}>{c.nom}</option>
               ))}
             </select>
+            {!ENV.USE_MOCK && COMMUNES.length === 1 && (
+              <p style={{ fontSize: 10, color: "#6B6A60", margin: "4px 0 0" }}>
+                Commune définie par le compte connecté.
+              </p>
+            )}
+            {!ENV.USE_MOCK && COMMUNES.length === 0 && (
+              <p style={{ fontSize: 10, color: "#B91C1C", margin: "4px 0 0" }}>
+                Aucune commune n’est associée à ce compte. Contactez l’administrateur.
+              </p>
+            )}
           </div>
           {arreteExistant && (
             <div style={{ marginBottom: 12 }}>
