@@ -17,7 +17,7 @@ function buildVoiesParImpact(
 
   for (const t of troncons) {
     if (t.impact === "deviation") continue;
-    const voieName = t.label || voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || t.voie_id;
+    const voieName = t.label || voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "Voie non précisée";
     const segment = t.segment_debut && t.segment_fin
       ? `du n°${t.segment_debut} au n°${t.segment_fin}`
       : "toute la rue";
@@ -52,30 +52,66 @@ function buildArticleVoiesHtml(troncons: Troncon[], voies: string[]): string {
   return html;
 }
 
-function buildArticleDeviationHtml(troncons: Troncon[], voies: string[]): string {
-  const deviations = troncons.filter((t) => t.impact === "deviation");
-  if (deviations.length === 0) return "";
+function buildArticleDeviationHtml(arrete: Arrete): string {
+  const deviations = arrete.troncons.filter((t) => t.impact === "deviation");
+  const routeDemandee = arrete.donnees_formulaire?.["deviation"] === true;
+  const itineraire = routeDemandee ? String(arrete.donnees_formulaire?.["itineraire_deviation"] ?? "").trim() : "";
+  if (deviations.length === 0 && !itineraire) return "";
 
   let html = `<div class="article">
     <p class="article-titre">Article 3 — Itineraire de deviation</p>
-    <div class="article-contenu">
-      <ul>\n`;
-  for (const t of deviations) {
-    const voieName = t.label || voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || t.voie_id;
-    html += `        <li>${escapeHtml(voieName)}</li>\n`;
+    <div class="article-contenu">`;
+  if (itineraire) html += `<p>${escapeHtml(itineraire)}</p>`;
+  if (deviations.length > 0) {
+    html += `<ul>\n`;
+    for (const t of deviations) {
+      const voieName = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "Voie de déviation à préciser";
+      html += `<li>${escapeHtml(voieName)}</li>\n`;
+    }
+    html += `</ul>`;
   }
-  html += `      </ul>
-    </div>
+  html += `</div>
   </div>`;
   return html;
 }
 
-function buildAnnexeHtml(troncons: Troncon[]): string {
-  const hasCoords = troncons.some((t) => t.coordonnees && t.coordonnees.length > 0);
-  if (!hasCoords) return "";
-  return `<div class="article" style="margin-top:18pt;">
-    <p class="article-titre">Annexe : Plan de deviation joint</p>
-    <p class="article-contenu">Le plan annexe au present arrete materialise les itineraires de deviation et les zones d'impact.</p>
+function buildAnnexeHtml(arrete: Arrete): string {
+  if (arrete.donnees_formulaire?.["deviation"] !== true) return "";
+  return `<div class="article" style="margin-top:18pt;border:1px solid #D9730D;padding:8pt;">
+    <p class="article-titre">Annexe à joindre avant signature : plan de déviation</p>
+    <p class="article-contenu">Le présent PDF ne contient pas le plan de déviation. Joindre le plan correspondant à l'itinéraire décrit dans l'arrêté avant signature et mise en œuvre.</p>
+  </div>`;
+}
+
+function buildAvantSignatureAlert(arrete: Arrete): string {
+  if (arrete.type_code !== "circulation_interdite") return "";
+
+  const donnees = arrete.donnees_formulaire ?? {};
+  const aCompleter: string[] = [];
+  if (!String(donnees["portee_vehicules"] ?? "").trim()) {
+    aCompleter.push("préciser les catégories de véhicules interdites (par exemple : tous véhicules, dans les deux sens)");
+  }
+  if (!String(donnees["justification_fermeture"] ?? "").trim()) {
+    aCompleter.push("motiver concrètement la nécessité de la fermeture totale");
+  }
+  if (!String(donnees["responsable_signalisation"] ?? "").trim()) {
+    aCompleter.push("désigner le responsable de la signalisation temporaire");
+  }
+  if (arrete.troncons.some((t) => {
+    const nomVoie = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "";
+    return !nomVoie.trim() || /^(voie|tronçon|segment)(?:\s+\d+)?$/i.test(nomVoie.trim());
+  })) {
+    aCompleter.push("nommer précisément chaque voie ou tronçon concerné");
+  }
+  if (donnees["deviation"] === true && !String(donnees["itineraire_deviation"] ?? "").trim() &&
+      !arrete.troncons.some((t) => t.impact === "deviation")) {
+    aCompleter.push("décrire l'itinéraire de déviation");
+  }
+
+  if (aCompleter.length === 0) return "";
+  return `<div class="alerte-complements">
+    <strong>Projet incomplet — à compléter avant signature et mise en œuvre</strong>
+    <ul>${aCompleter.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul>
   </div>`;
 }
 
@@ -147,8 +183,28 @@ function buildArticlesHtml(
   </div>\n`;
   articleNum++;
 
+  if (arrete.type_code === "circulation_interdite") {
+    const portee = String(arrete.donnees_formulaire?.["portee_vehicules"] ?? "").trim();
+    if (portee) {
+      html += `<div class="article">
+        <p class="article-titre">Article ${articleNum} — Portee de l'interdiction</p>
+        <p class="article-contenu">La circulation est interdite ${escapeHtml(portee)}.</p>
+      </div>\n`;
+      articleNum++;
+    }
+
+    const responsable = String(arrete.donnees_formulaire?.["responsable_signalisation"] ?? "").trim();
+    if (responsable) {
+      html += `<div class="article">
+        <p class="article-titre">Article ${articleNum} — Signalisation temporaire</p>
+        <p class="article-contenu">${escapeHtml(responsable)} est chargé de mettre en place, maintenir et retirer la signalisation temporaire correspondant aux mesures du présent arrêté.</p>
+      </div>\n`;
+      articleNum++;
+    }
+  }
+
   // Article — Déviation (si applicable)
-  const hasDeviation = arrete.troncons.some((t) => t.impact === "deviation");
+  const hasDeviation = Boolean(deviationHtml);
   if (hasDeviation) {
     // Le deviationHtml contient déjà son propre titre, on remplace le numéro
     html += deviationHtml.replace(
@@ -168,7 +224,6 @@ function buildArticlesHtml(
       <ul>
         ${derogationsValides.map((d) => `<li>${escapeHtml(d)}</li>`).join("\n        ")}
       </ul>
-      <p>sous reserve de circuler au pas et de ne presenter aucun danger pour les pietons.</p>
     </div>
   </div>\n`;
     articleNum++;
@@ -243,22 +298,41 @@ export function ouvrirApercuPdf(
 ): void {
   const commune = extraireNomCommune(nomCommune);
   const refsActives = references.filter((r) => r.actif);
+  const referencesLocales = refsActives.filter((r) => r.categorie !== "base_legale");
+  const arretePoliceCirculation = ["circulation_interdite", "travaux", "alternat"].includes(arrete.type_code) &&
+    arrete.troncons.some((t) => ["circulation_interdite", "alternat"].includes(t.impact));
+  const motifTravaux = arrete.type_code === "travaux" ||
+    String(arrete.donnees_formulaire?.["motif"] ?? "").toLowerCase().includes("travaux");
 
-  // Trier : bases légales nationales d'abord, puis références locales
-  const basesLegales = refsActives.filter((r) => r.categorie === "base_legale");
-  const refsLocales = refsActives.filter((r) => r.categorie !== "base_legale");
-  const refsTriees = [...basesLegales, ...refsLocales];
+  const visasNationaux = arretePoliceCirculation
+    ? [
+        "Code général des collectivités territoriales, art. L. 2212-2",
+        "Code général des collectivités territoriales, art. L. 2213-1",
+        "Code général des collectivités territoriales, art. L. 2213-2",
+        ...(motifTravaux ? ["Code de la route, art. R. 411-21-1"] : []),
+        "Code de la route, art. R. 411-25",
+        "Arrêté du 24 novembre 1967 relatif à la signalisation des routes et des autoroutes, art. 4",
+      ].map((label) => `<p class="visa">VU ${escapeHtml(label)} ;</p>`)
+    : refsActives
+        .filter((r) => r.categorie === "base_legale")
+        .filter((r) => r.code !== "cgct_l2212_4")
+        .filter((r) => r.code !== "cspi_l211_1" || ["manifestation", "manifestation_sportive", "marche"].includes(arrete.type_code))
+        .map((r) => {
+          const label = r.code === "cr_r411_25"
+            ? "Code de la route — art. R. 411-25 (signalisation des prescriptions)"
+            : r.label;
+          return `<p class="visa">VU ${escapeHtml(label)} ;</p>`;
+        });
 
-  const visasHtml = refsTriees
-    .map(
-      (r) =>
-        `<p class="visa">VU ${escapeHtml(r.label)} (n° ${escapeHtml(r.numero)} du ${formatDateFr(r.date)}) ;</p>`,
-    )
-    .join("\n");
+  const visasHtml = [
+    ...visasNationaux,
+    ...referencesLocales.map((r) => `<p class="visa">VU ${escapeHtml(r.label)} (n° ${escapeHtml(r.numero)} du ${formatDateFr(r.date)}) ;</p>`),
+  ].join("\n");
 
   const voiesDetailHtml = buildArticleVoiesHtml(arrete.troncons, arrete.voies);
-  const deviationHtml = buildArticleDeviationHtml(arrete.troncons, arrete.voies);
-  const annexeHtml = buildAnnexeHtml(arrete.troncons);
+  const deviationHtml = buildArticleDeviationHtml(arrete);
+  const annexeHtml = buildAnnexeHtml(arrete);
+  const alerteComplementsHtml = buildAvantSignatureAlert(arrete);
 
   const logoHtml = tenant?.logo
     ? `<img src="${tenant.logo}" alt="" class="logo-mairie" />`
@@ -469,6 +543,18 @@ export function ouvrirApercuPdf(
     object-fit: contain;
     margin-top: 8pt;
   }
+  .alerte-complements {
+    margin: 12pt 0 16pt;
+    padding: 9pt 12pt;
+    border: 1px solid #B42318;
+    background: #FEF3F2;
+    color: #7A271A;
+    font-size: 10pt;
+  }
+  .alerte-complements ul {
+    margin: 5pt 0 0;
+    padding-left: 18pt;
+  }
   .pieces-jointes {
     margin-top: 12pt;
     font-size: 10pt;
@@ -560,7 +646,7 @@ export function ouvrirApercuPdf(
   <p class="maire">${escapeHtml(titreMaire.toUpperCase())} DE ${escapeHtml(commune.toUpperCase())},</p>
 
   ${
-    refsActives.length > 0
+    visasHtml.length > 0
       ? `<p class="section-titre">VU :</p>\n${visasHtml}`
       : ""
   }
@@ -569,6 +655,8 @@ export function ouvrirApercuPdf(
   ${buildConsiderantsHtml(arrete)}
 
   <div class="arrete-header">ARRETE</div>
+
+  ${alerteComplementsHtml}
 
   ${buildArticlesHtml(arrete, voiesDetailHtml, deviationHtml, annexeHtml, commune)}
 

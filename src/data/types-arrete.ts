@@ -13,6 +13,11 @@ export const TYPES_ARRETE: TypeArrete[] = [
       { id: "date_debut", label: "Début", type: "datetime" },
       { id: "date_fin", label: "Fin", type: "datetime" },
       { id: "deviation", label: "Déviation prévue", type: "bool" },
+      { id: "portee_vehicules", label: "Catégories de véhicules interdites", type: "select", options: ["à tout véhicule, dans les deux sens (panneau B0)", "à tous les véhicules motorisés", "aux véhicules de plus de 3,5 tonnes"] },
+      { id: "acces_derogatoire", label: "Accès autorisés malgré l'interdiction", type: "select", options: ["Aucune dérogation", "Véhicules de secours et de sécurité seulement", "Secours et véhicules de chantier", "Secours, chantier et riverains"] },
+      { id: "justification_fermeture", label: "Pourquoi une fermeture est-elle nécessaire ?", type: "texte", placeholder: "Décrivez le risque ou la contrainte du chantier qui empêche le maintien de la circulation." },
+      { id: "responsable_signalisation", label: "Responsable de la signalisation temporaire", type: "texte", placeholder: "Entreprise ou service chargé de la pose, du maintien et du retrait" },
+      { id: "itineraire_deviation", label: "Itinéraire de déviation", type: "texte", placeholder: "À renseigner si une déviation est prévue" },
     ],
   },
   {
