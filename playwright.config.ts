@@ -7,7 +7,7 @@ export default defineConfig({
   use: {
     baseURL: "http://localhost:5173",
     launchOptions: {
-      executablePath: "/opt/pw-browsers/chromium-1194/chrome-linux/chrome",
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || undefined,
     },
     screenshot: "only-on-failure",
   },

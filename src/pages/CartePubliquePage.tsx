@@ -1,4 +1,4 @@
-import { useState, useMemo, useCallback, useRef } from "react";
+import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { MapContainer, TileLayer, GeoJSON, Marker, Popup, useMap } from "react-leaflet";
 import L from "leaflet";
 import { Globe, Filter, Rss, FileJson, ChevronDown, AlertTriangle, Search, X, MapPin } from "lucide-react";
@@ -40,7 +40,7 @@ for (const t of TYPES_IMPACT) {
   IMPACT_LABELS[t.code] = t.label;
 }
 
-const CENTRE_DEPARTEMENT: [number, number] = [47.7000, -3.0600];
+const CENTRE_FRANCE: [number, number] = [46.6, 2.4];
 
 // ──── Convertir les arrêtés du registre en données cartographiques ────
 
@@ -137,11 +137,37 @@ interface SearchResult {
   lon: string;
 }
 
-function MapFlyTo({ position, zoom }: { position: [number, number] | null; zoom: number }) {
+function CadrerCarte({
+  positionRecherche,
+  arretes,
+  centreParDefaut,
+  zoomMaximal,
+}: {
+  positionRecherche: [number, number] | null;
+  arretes: ArretePublicDyn[];
+  centreParDefaut: [number, number];
+  zoomMaximal: number;
+}) {
   const map = useMap();
-  useMemo(() => {
-    if (position) map.flyTo(position, zoom, { duration: 1.2 });
-  }, [map, position, zoom]);
+  useEffect(() => {
+    if (positionRecherche) {
+      map.setView(positionRecherche, 17, { animate: false });
+      return;
+    }
+    const bounds = L.latLngBounds([]);
+    for (const arrete of arretes) {
+      for (const [longitude, latitude] of arrete.coordonnees) {
+        if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
+          bounds.extend([latitude, longitude]);
+        }
+      }
+    }
+    if (bounds.isValid()) {
+      map.fitBounds(bounds, { padding: [32, 32], maxZoom: zoomMaximal, animate: false });
+    } else {
+      map.setView(centreParDefaut, centreParDefaut === CENTRE_FRANCE ? 6 : 12, { animate: false });
+    }
+  }, [map, positionRecherche, arretes, centreParDefaut, zoomMaximal]);
   return null;
 }
 
@@ -315,9 +341,9 @@ export default function CartePubliquePage() {
   const centre = useMemo(() => {
     if (communeFiltre) {
       const c = communesAvecArretes.find((c) => c.id === communeFiltre);
-      return c?.centre ?? CENTRE_DEPARTEMENT;
+      return c?.centre ?? CENTRE_FRANCE;
     }
-    return CENTRE_DEPARTEMENT;
+    return CENTRE_FRANCE;
   }, [communeFiltre, communesAvecArretes]);
 
   const zoom = communeFiltre ? 16 : 11;
@@ -432,7 +458,7 @@ export default function CartePubliquePage() {
                 <label style={{ fontSize: 11, color: "#6B6A60", display: "block", marginBottom: 4 }}>Commune</label>
                 <select
                   value={communeFiltre ?? ""}
-                  onChange={(e) => setCommuneFiltre(e.target.value || null)}
+                  onChange={(e) => { setSearchTarget(null); setCommuneFiltre(e.target.value || null); }}
                   style={{
                     width: "100%", padding: "7px 10px", fontSize: 12,
                     border: "1px solid #E4E1D6", borderRadius: 6,
@@ -480,7 +506,7 @@ export default function CartePubliquePage() {
                     return (
                       <button
                         key={c.id}
-                        onClick={() => setCommuneFiltre(communeFiltre === c.id ? null : c.id)}
+                        onClick={() => { setSearchTarget(null); setCommuneFiltre(communeFiltre === c.id ? null : c.id); }}
                         style={{
                           display: "flex", alignItems: "center", justifyContent: "space-between",
                           width: "100%", padding: "8px 10px", marginBottom: 4,
@@ -591,9 +617,8 @@ export default function CartePubliquePage() {
         {/* Map */}
         <div style={{ flex: 1, position: "relative" }}>
           <MapContainer
-            key={`${centre[0]}-${centre[1]}-${zoom}`}
-            center={centre}
-            zoom={zoom}
+            center={CENTRE_FRANCE}
+            zoom={6}
             style={{ height: "100%", width: "100%" }}
             scrollWheelZoom={true}
             zoomControl={true}
@@ -613,7 +638,7 @@ export default function CartePubliquePage() {
                   key={c.id}
                   position={c.centre}
                   icon={communeIcon(count)}
-                  eventHandlers={{ click: () => setCommuneFiltre(c.id) }}
+                  eventHandlers={{ click: () => { setSearchTarget(null); setCommuneFiltre(c.id); } }}
                 >
                   <Popup>
                     <div style={{ fontFamily: "'IBM Plex Sans',sans-serif", fontSize: 12 }}>
@@ -634,7 +659,12 @@ export default function CartePubliquePage() {
               />
             )}
 
-            <MapFlyTo position={searchTarget?.pos ?? null} zoom={17} />
+            <CadrerCarte
+              positionRecherche={searchTarget?.pos ?? null}
+              arretes={arretesFiltres}
+              centreParDefaut={centre}
+              zoomMaximal={communeFiltre ? zoom : 16}
+            />
 
             {searchTarget && (
               <Marker
