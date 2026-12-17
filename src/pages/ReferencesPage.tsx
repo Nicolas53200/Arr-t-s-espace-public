@@ -141,7 +141,7 @@ export default function ReferencesPage() {
               { label: "CGCT L.2212-2", url: "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006390202" },
               { label: "CGCT L.2212-4", url: "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006390209" },
               { label: "CGCT L.2213-1", url: "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006390308" },
-              { label: "Code route R.411-25", url: "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006842097" },
+              { label: "Code route R.411-25", url: "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006842087" },
               { label: "Code route R.411-8", url: "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000006842050" },
               { label: "Voirie L.116-1", url: "https://www.legifrance.gouv.fr/codes/section_lc/LEGITEXT000006070667/LEGISCTA000006159378" },
               { label: "Sécurité L.211-1", url: "https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000025505075" },
