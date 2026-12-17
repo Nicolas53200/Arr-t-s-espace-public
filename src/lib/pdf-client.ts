@@ -17,7 +17,7 @@ function buildVoiesParImpact(
 
   for (const t of troncons) {
     if (t.impact === "deviation") continue;
-    const voieName = t.label || voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || t.voie_id;
+    const voieName = t.label || voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "Voie non précisée";
     const segment = t.segment_debut && t.segment_fin
       ? `du n°${t.segment_debut} au n°${t.segment_fin}`
       : "toute la rue";
@@ -52,30 +52,33 @@ function buildArticleVoiesHtml(troncons: Troncon[], voies: string[]): string {
   return html;
 }
 
-function buildArticleDeviationHtml(troncons: Troncon[], voies: string[]): string {
-  const deviations = troncons.filter((t) => t.impact === "deviation");
-  if (deviations.length === 0) return "";
+function buildArticleDeviationHtml(arrete: Arrete): string {
+  const deviations = arrete.troncons.filter((t) => t.impact === "deviation");
+  const itineraire = String(arrete.donnees_formulaire?.["itineraire_deviation"] ?? "").trim();
+  if (deviations.length === 0 && !itineraire) return "";
 
   let html = `<div class="article">
     <p class="article-titre">Article 3 — Itineraire de deviation</p>
-    <div class="article-contenu">
-      <ul>\n`;
-  for (const t of deviations) {
-    const voieName = t.label || voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || t.voie_id;
-    html += `        <li>${escapeHtml(voieName)}</li>\n`;
+    <div class="article-contenu">`;
+  if (itineraire) html += `<p>${escapeHtml(itineraire)}</p>`;
+  if (deviations.length > 0) {
+    html += `<ul>\n`;
+    for (const t of deviations) {
+      const voieName = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "Voie de déviation à préciser";
+      html += `<li>${escapeHtml(voieName)}</li>\n`;
+    }
+    html += `</ul>`;
   }
-  html += `      </ul>
-    </div>
+  html += `</div>
   </div>`;
   return html;
 }
 
-function buildAnnexeHtml(troncons: Troncon[]): string {
-  const hasCoords = troncons.some((t) => t.coordonnees && t.coordonnees.length > 0);
-  if (!hasCoords) return "";
-  return `<div class="article" style="margin-top:18pt;">
-    <p class="article-titre">Annexe : Plan de deviation joint</p>
-    <p class="article-contenu">Le plan annexe au present arrete materialise les itineraires de deviation et les zones d'impact.</p>
+function buildAnnexeHtml(arrete: Arrete): string {
+  if (arrete.donnees_formulaire?.["deviation"] !== true) return "";
+  return `<div class="article" style="margin-top:18pt;border:1px solid #D9730D;padding:8pt;">
+    <p class="article-titre">Annexe à joindre avant signature : plan de déviation</p>
+    <p class="article-contenu">Le présent PDF ne contient pas le plan de déviation. Joindre le plan correspondant à l'itinéraire décrit dans l'arrêté avant signature et mise en œuvre.</p>
   </div>`;
 }
 
