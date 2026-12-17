@@ -711,7 +711,7 @@ export default function NouveauArretePage() {
           <div style={{ border: "1px solid #E4E1D6", borderRadius: 7, padding: 12, marginBottom: 14 }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 9 }}>
               <p style={{ fontWeight: 600, fontSize: 12, margin: 0, display: "flex", alignItems: "center", gap: 4 }}>
-                <Map size={12} /> Voies impactees
+                <Map size={12} /> Voies impactees <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span>
               </p>
               <button
                 onClick={() => {
@@ -742,12 +742,14 @@ export default function NouveauArretePage() {
               {voiesDeclarees.map((v, i) => (
                 <div key={v.id} style={{ background: "#FAFAF7", border: "1px solid #E4E1D6", borderRadius: 6, padding: "8px 10px", borderLeft: `3px solid ${TYPES_IMPACT.find((ti) => ti.code === v.impact)?.couleur ?? "#6B6A60"}` }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                    <span style={{ fontSize: 11, fontWeight: 500, color: "#1C1F1B" }}>Voie {i + 1}</span>
+                    <span style={{ fontSize: 11, fontWeight: 500, color: "#1C1F1B" }}>Voie {i + 1} <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span></span>
                     <button onClick={() => setVoiesDeclarees((prev) => prev.filter((_, j) => j !== i))} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#A6A399" }}><X size={11} /></button>
                   </div>
                   <div style={{ marginBottom: 6 }}>
                     <input
                       type="text"
+                      required
+                      aria-required="true"
                       placeholder="Nom de la rue (ex. Rue de la Republique)"
                       value={v.nom}
                       onChange={(e) => setVoiesDeclarees((prev) => prev.map((vd, j) => j === i ? { ...vd, nom: e.target.value } : vd))}
@@ -805,6 +807,7 @@ export default function NouveauArretePage() {
                 <ChampFormulaire
                   champ={c}
                   valeur={valeurs[c.id]}
+                  required={champsTypeRequis.includes(c.id)}
                   onChange={(v) => setValeurs((p) => ({ ...p, [c.id]: v }))}
                 />
                 {touchedEtape1[c.id] && erreursChamps[c.id] && c.type !== "bool" && (
@@ -831,7 +834,7 @@ export default function NouveauArretePage() {
                 <div key={ph.id} style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 7 }}>
                     <div>
-                      <label style={{ fontSize: 11, fontWeight: 500, display: "block", marginBottom: 3 }}>Debut</label>
+                      <label style={{ fontSize: 11, fontWeight: 500, display: "block", marginBottom: 3 }}>Debut <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span></label>
                       <input
                         type="datetime-local"
                         value={ph.date_debut}
@@ -844,7 +847,7 @@ export default function NouveauArretePage() {
                       )}
                     </div>
                     <div>
-                      <label style={{ fontSize: 11, fontWeight: 500, display: "block", marginBottom: 3 }}>Fin</label>
+                      <label style={{ fontSize: 11, fontWeight: 500, display: "block", marginBottom: 3 }}>Fin <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span></label>
                       <input
                         type="datetime-local"
                         value={ph.date_fin}
@@ -857,7 +860,7 @@ export default function NouveauArretePage() {
                       )}
                     </div>
                   </div>
-                  <div><label style={{ fontSize: 11, fontWeight: 500, display: "block", marginBottom: 3 }}>Voies</label><input type="text" placeholder="Ex. Rue de la Paix..." value={ph.localisation} onChange={(e) => updatePhase(i, "localisation", e.target.value)} /></div>
+                  <div><label style={{ fontSize: 11, fontWeight: 500, display: "block", marginBottom: 3 }}>Voies <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span></label><input type="text" placeholder="Ex. Rue de la Paix..." value={ph.localisation} onChange={(e) => updatePhase(i, "localisation", e.target.value)} /></div>
                   <div><label style={{ fontSize: 11, fontWeight: 500, display: "block", marginBottom: 3 }}>Libelle</label><input type="text" placeholder={`Phase ${i + 1}`} value={ph.label} onChange={(e) => updatePhase(i, "label", e.target.value)} /></div>
                 </div>
               ))}
