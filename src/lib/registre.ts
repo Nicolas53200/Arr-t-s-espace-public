@@ -269,7 +269,11 @@ export function getCommunes(): CommuneRegistre[] {
 
 /** Retourne les références permanentes d'un tenant. */
 export function getReferences(tenantId: string): Reference[] {
-  return lire<Reference[]>(`${CLE_REFERENCES_PREFIX}${tenantId}`, []);
+  return lire<Reference[]>(`${CLE_REFERENCES_PREFIX}${tenantId}`, []).map((ref) =>
+    ref.categorie === "base_legale" && ref.code === "cr_r411_25"
+      ? { ...ref, label: "Code de la route — Art. R.411-25 (signalisation routière et opposabilité des prescriptions)" }
+      : ref,
+  );
 }
 
 /** Sauvegarde les références d'un tenant. */
