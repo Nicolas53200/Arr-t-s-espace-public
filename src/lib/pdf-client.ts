@@ -150,8 +150,28 @@ function buildArticlesHtml(
   </div>\n`;
   articleNum++;
 
+  if (arrete.type_code === "circulation_interdite") {
+    const portee = String(arrete.donnees_formulaire?.["portee_vehicules"] ?? "").trim();
+    if (portee) {
+      html += `<div class="article">
+        <p class="article-titre">Article ${articleNum} — Portee de l'interdiction</p>
+        <p class="article-contenu">La circulation est interdite : ${escapeHtml(portee)}.</p>
+      </div>\n`;
+      articleNum++;
+    }
+
+    const responsable = String(arrete.donnees_formulaire?.["responsable_signalisation"] ?? "").trim();
+    if (responsable) {
+      html += `<div class="article">
+        <p class="article-titre">Article ${articleNum} — Signalisation temporaire</p>
+        <p class="article-contenu">${escapeHtml(responsable)} est chargé de mettre en place, maintenir et retirer la signalisation temporaire correspondant aux mesures du présent arrêté.</p>
+      </div>\n`;
+      articleNum++;
+    }
+  }
+
   // Article — Déviation (si applicable)
-  const hasDeviation = arrete.troncons.some((t) => t.impact === "deviation");
+  const hasDeviation = Boolean(deviationHtml);
   if (hasDeviation) {
     // Le deviationHtml contient déjà son propre titre, on remplace le numéro
     html += deviationHtml.replace(
@@ -171,7 +191,6 @@ function buildArticlesHtml(
       <ul>
         ${derogationsValides.map((d) => `<li>${escapeHtml(d)}</li>`).join("\n        ")}
       </ul>
-      <p>sous reserve de circuler au pas et de ne presenter aucun danger pour les pietons.</p>
     </div>
   </div>\n`;
     articleNum++;
@@ -260,8 +279,8 @@ export function ouvrirApercuPdf(
     .join("\n");
 
   const voiesDetailHtml = buildArticleVoiesHtml(arrete.troncons, arrete.voies);
-  const deviationHtml = buildArticleDeviationHtml(arrete.troncons, arrete.voies);
-  const annexeHtml = buildAnnexeHtml(arrete.troncons);
+  const deviationHtml = buildArticleDeviationHtml(arrete);
+  const annexeHtml = buildAnnexeHtml(arrete);
 
   const logoHtml = tenant?.logo
     ? `<img src="${tenant.logo}" alt="" class="logo-mairie" />`
