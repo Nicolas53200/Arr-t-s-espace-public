@@ -1,11 +1,12 @@
 // Service d'authentification — login, logout, profil
 
-import type { User, ApiResponse } from "@/types";
+import type { User, ApiResponse, TenantInfo } from "@/types";
 import { apiClient, setToken, setTenantId, clearAuth } from "./api-client";
 
 interface LoginResponse {
   token: string;
   user: User;
+  tenant: TenantInfo;
 }
 
 export const AuthService = {

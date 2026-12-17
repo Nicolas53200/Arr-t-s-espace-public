@@ -2,6 +2,8 @@ import { createContext, useContext, useReducer, useCallback, useEffect, type Rea
 import { useTenant } from "@/contexts/TenantContext";
 import type { EntreeAudit, ActionAudit } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
+import { ENV } from "@/config/env";
+import { AuditService } from "@/services/audit.service";
 
 interface AuditState {
   journal: EntreeAudit[];
@@ -158,18 +160,24 @@ const AuditContext = createContext<AuditContextValue | null>(null);
 export function AuditProvider({ children }: { children: ReactNode }) {
   const { tenant } = useTenant();
   const tenantId = tenant.id;
+  const shouldUseMock = ENV.USE_MOCK;
   const [state, dispatch] = useReducer(auditReducer, {
-    journal: tenantId === "tenant_saint_avoye" ? JOURNAL_INITIAL : [],
+    journal: shouldUseMock && tenantId === "tenant_saint_avoye" ? JOURNAL_INITIAL : [],
   });
   const { user } = useAuth();
 
-  // Les entrées de démonstration appartiennent uniquement à Saint-Avoye.
+  // Les entrées de démonstration restent locales ; la production lit PostgreSQL.
   useEffect(() => {
-    dispatch({
-      type: "SET",
-      journal: tenantId === "tenant_saint_avoye" ? JOURNAL_INITIAL : [],
-    });
-  }, [tenantId]);
+    let active = true;
+    if (shouldUseMock) {
+      dispatch({ type: "SET", journal: tenantId === "tenant_saint_avoye" ? JOURNAL_INITIAL : [] });
+    } else {
+      void AuditService.lister().then((response) => {
+        if (active && response.success) dispatch({ type: "SET", journal: response.data });
+      }).catch((error: unknown) => console.error("Impossible de charger le journal :", error));
+    }
+    return () => { active = false; };
+  }, [tenantId, shouldUseMock]);
 
   const logAction = useCallback(
     (
@@ -189,14 +197,20 @@ export function AuditProvider({ children }: { children: ReactNode }) {
         date: new Date().toISOString(),
         details,
       };
-      dispatch({ type: "LOG", entree });
+      if (shouldUseMock) {
+        dispatch({ type: "LOG", entree });
+      } else {
+        void AuditService.enregistrer(entree).then((response) => {
+          if (response.success) dispatch({ type: "LOG", entree: response.data });
+        }).catch((error: unknown) => console.error("Impossible d'enregistrer l'action dans le journal :", error));
+      }
     },
-    [user]
+    [user, shouldUseMock]
   );
 
   const clear = useCallback(() => {
-    dispatch({ type: "CLEAR" });
-  }, []);
+    if (shouldUseMock) dispatch({ type: "CLEAR" });
+  }, [shouldUseMock]);
 
   return (
     <AuditContext.Provider value={{ journal: state.journal, logAction, clear, dispatch }}>

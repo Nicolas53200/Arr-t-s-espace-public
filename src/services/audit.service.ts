@@ -29,4 +29,8 @@ export const AuditService = {
   exporter(format: AuditExportFormat): Promise<Blob> {
     return apiClient.getBlob(`/audit/export/${format}`);
   },
+
+  enregistrer(entree: Pick<EntreeAudit, "action" | "entite" | "entiteId" | "description" | "details">): Promise<ApiResponse<EntreeAudit>> {
+    return apiClient.post<ApiResponse<EntreeAudit>>("/audit", entree);
+  },
 };
