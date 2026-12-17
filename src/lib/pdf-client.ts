@@ -94,6 +94,9 @@ function buildAvantSignatureAlert(arrete: Arrete): string {
   if (!String(donnees["justification_fermeture"] ?? "").trim()) {
     aCompleter.push("motiver concrètement la nécessité de la fermeture totale");
   }
+  if (!String(donnees["acces_derogatoire"] ?? "").trim()) {
+    aCompleter.push("préciser les éventuelles dérogations d’accès");
+  }
   if (!String(donnees["responsable_signalisation"] ?? "").trim()) {
     aCompleter.push("désigner le responsable de la signalisation temporaire");
   }
@@ -147,14 +150,56 @@ function extraireNomCommune(nomTenant: string): string {
 
 function buildConsiderantsHtml(arrete: Arrete): string {
   const custom = arrete.considerants?.filter((c) => c.trim().length > 0) ?? [];
-  if (custom.length > 0) {
-    return custom
-      .map((c) => `<p class="considerant">CONSIDERANT ${escapeHtml(c)} ;</p>`)
-      .join("\n");
+  const donnees = arrete.donnees_formulaire ?? {};
+  const considerants = custom.length > 0
+    ? [...custom]
+    : [
+        "la nécessité de réglementer la circulation et/ou le stationnement sur la voie publique",
+        "les impératifs de sécurité et de commodité de passage",
+      ];
+  const motif = String(donnees["motif"] ?? "").trim();
+  const justification = String(donnees["justification_fermeture"] ?? "").trim();
+  const ajouts = [
+    motif ? `que la mesure répond au motif suivant : ${motif}` : "",
+    justification ? `que la fermeture est rendue nécessaire par les éléments suivants : ${justification}` : "",
+  ].filter(Boolean);
+
+  for (const ajout of ajouts) {
+    const contenu = ajout.toLocaleLowerCase("fr-FR");
+    if (!considerants.some((c) => c.toLocaleLowerCase("fr-FR").includes(contenu))) {
+      considerants.push(ajout);
+    }
   }
-  // Considérants par défaut
-  return `<p class="considerant">La necessite de reglementer la circulation et/ou le stationnement sur la voie publique ;</p>
-  <p class="considerant">Les imperatifs de securite et de commodite de passage ;</p>`;
+
+  return considerants
+    .map((c) => `<p class="considerant">CONSIDÉRANT ${escapeHtml(c)} ;</p>`)
+    .join("\n");
+}
+
+function buildResumeHtml(arrete: Arrete): string {
+  const donnees = arrete.donnees_formulaire ?? {};
+  const portee = String(donnees["portee_vehicules"] ?? "").trim();
+  const motif = String(donnees["motif"] ?? "").trim();
+  const justification = String(donnees["justification_fermeture"] ?? "").trim();
+  const voies = arrete.troncons.length > 0
+    ? [...new Set(arrete.troncons.map((t) => {
+        const nom = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "Voie à préciser";
+        const segment = t.segment_debut && t.segment_fin
+          ? `du n° ${t.segment_debut} au n° ${t.segment_fin}`
+          : "toute la rue";
+        return `${nom} (${segment})`;
+      }))].join(" ; ")
+    : arrete.voies.join(" ; ");
+  const quoi = [arrete.type_label, portee].filter(Boolean).join(" — ");
+  const pourquoi = [motif, justification].filter(Boolean).join(" — ");
+
+  return `<section class="resume-faits" aria-label="Résumé de la mesure">
+    <h2>EN BREF</h2>
+    <p><strong>QUOI</strong><span>${escapeHtml(quoi || arrete.titre)}</span></p>
+    <p><strong>OÙ</strong><span>${escapeHtml(voies || "Lieu à préciser")}</span></p>
+    <p><strong>COMBIEN DE TEMPS</strong><span>Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}</span></p>
+    <p><strong>POURQUOI</strong><span>${escapeHtml(pourquoi || arrete.titre)}</span></p>
+  </section>`;
 }
 
 function buildArticlesHtml(
@@ -197,7 +242,7 @@ function buildArticlesHtml(
     if (responsable) {
       html += `<div class="article">
         <p class="article-titre">Article ${articleNum} — Signalisation temporaire</p>
-        <p class="article-contenu">${escapeHtml(responsable)} est chargé de mettre en place, maintenir et retirer la signalisation temporaire correspondant aux mesures du présent arrêté.</p>
+        <p class="article-contenu">${escapeHtml(responsable)} assure la mise en place, le maintien et le retrait de la signalisation temporaire correspondant aux mesures du présent arrêté.</p>
       </div>\n`;
       articleNum++;
     }
@@ -215,15 +260,20 @@ function buildArticlesHtml(
   }
 
   // Article — Dérogations (si renseignées)
-  const derogationsValides = arrete.derogations?.filter((d) => d.trim().length > 0) ?? [];
-  if (derogationsValides.length > 0) {
+  const accesChoisi = String(arrete.donnees_formulaire?.["acces_derogatoire"] ?? "").trim();
+  const derogationsSaisies = arrete.derogations?.filter((d) => d.trim().length > 0) ?? [];
+  const derogationsValides = [...new Set([
+    ...derogationsSaisies,
+    ...(accesChoisi && accesChoisi !== "Aucune dérogation" ? [accesChoisi] : []),
+  ])];
+  if (derogationsValides.length > 0 || accesChoisi === "Aucune dérogation") {
     html += `<div class="article">
     <p class="article-titre">Article ${articleNum} — Acces derogatoire</p>
     <div class="article-contenu">
-      <p>Par derogation aux articles precedents, l'acces au perimetre reglemente reste autorise aux :</p>
-      <ul>
-        ${derogationsValides.map((d) => `<li>${escapeHtml(d)}</li>`).join("\n        ")}
-      </ul>
+      ${derogationsValides.length > 0
+        ? `<p>Par dérogation aux articles précédents, l’accès au périmètre réglementé reste autorisé aux :</p>
+           <ul>${derogationsValides.map((d) => `<li>${escapeHtml(d)}</li>`).join("\n           ")}</ul>`
+        : "<p>Aucune dérogation d’accès n’est prévue.</p>"}
     </div>
   </div>\n`;
     articleNum++;
@@ -503,6 +553,32 @@ export function ouvrirApercuPdf(
   .article-contenu li {
     margin: 2pt 0;
   }
+  .resume-faits {
+    margin: 8pt 0 18pt;
+    padding: 10pt 12pt;
+    border: 1px solid #C8D6E5;
+    border-left: 4px solid #1E3A5F;
+    background: #F4F7FA;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .resume-faits h2 {
+    margin: 0 0 6pt;
+    color: #1E3A5F;
+    font: bold 9pt Arial, sans-serif;
+    letter-spacing: 0.1em;
+  }
+  .resume-faits p {
+    display: flex;
+    gap: 8pt;
+    margin: 3pt 0;
+    font-size: 10pt;
+  }
+  .resume-faits strong {
+    flex: 0 0 34mm;
+    color: #1E3A5F;
+    font: bold 8pt Arial, sans-serif;
+  }
   .signature {
     text-align: right;
   }
@@ -643,6 +719,8 @@ export function ouvrirApercuPdf(
     <div class="type-label">Type : ${escapeHtml(arrete.type_label)}</div>
   </div>
 
+  ${buildResumeHtml(arrete)}
+
   <p class="maire">${escapeHtml(titreMaire.toUpperCase())} DE ${escapeHtml(commune.toUpperCase())},</p>
 
   ${
@@ -693,3 +771,4 @@ export function ouvrirApercuPdf(
     fenetre.document.close();
   }
 }
+
