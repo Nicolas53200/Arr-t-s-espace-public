@@ -70,7 +70,7 @@ export default function NouveauArretePage() {
 
   const [etape, setEtape] = useState(arreteExistant ? 1 : 0);
   const [typeArrete, setTypeArrete] = useState<TypeArrete | null>(typeInitial ?? null);
-  const [valeurs, setValeurs] = useState<Record<string, string | boolean>>({});
+  const [valeurs, setValeurs] = useState<Record<string, string | boolean>>(arreteExistant?.donnees_formulaire ?? {});
   const [titreArrete, setTitreArrete] = useState(arreteExistant?.titre ?? "");
   const [communeId, setCommuneId] = useState(arreteExistant?.commune_id ?? tenant.id);
   const [phases, setPhases] = useState<Phase[]>(() => {
@@ -214,9 +214,14 @@ export default function NouveauArretePage() {
   const champsTypeRequis = useMemo(() => {
     if (!typeArrete) return [] as string[];
     return typeArrete.champs
-      .filter((c) => c.type !== "bool" && c.type !== "adresse")
+      .filter((c) => {
+        if (c.type === "bool") return false;
+        if (c.type === "adresse") return typeArrete.code === "circulation_interdite" && c.id === "localisation";
+        if (c.id === "itineraire_deviation") return valeurs["deviation"] === true;
+        return true;
+      })
       .map((c) => c.id);
-  }, [typeArrete]);
+  }, [typeArrete, valeurs]);
 
   const erreursChamps = useMemo(() => {
     const errs: Record<string, string | undefined> = {};
@@ -253,6 +258,16 @@ export default function NouveauArretePage() {
       }
       if (ph.troncons.length === 0) {
         errs["troncons"] = "Au moins un troncon requis";
+      } else if (typeArrete?.code === "circulation_interdite") {
+        const voieSansNom = ph.troncons.some((t) => {
+          const nom = t.label || VOIES.find((v) => v.id === t.voie_id)?.nom || "";
+          return !nom.trim() || /^(voie|tronçon|segment)(?:\s+\d+)?$/i.test(nom.trim());
+        });
+        if (voieSansNom) {
+          errs["troncons"] = "Nommez chaque voie précisément avant de poursuivre.";
+        } else if (ph.troncons.some((t) => Boolean(t.segment_debut) !== Boolean(t.segment_fin))) {
+          errs["troncons"] = "Précisez les deux limites du tronçon ou indiquez que toute la rue est concernée.";
+        }
       }
       return errs;
     });
@@ -435,6 +450,7 @@ export default function NouveauArretePage() {
     const tronconsFlatMap = phases.flatMap((ph) => ph.troncons);
     const communeChoisie = COMMUNES.find((c) => c.id === communeId);
     const donneesJuridiques = {
+      donnees_formulaire: { ...valeurs },
       considerants: considerants.filter((c) => c.trim().length > 0),
       derogations: derogations.filter((d) => d.trim().length > 0),
       articles_personnalises: articlesPerso.filter((a) => a.titre.trim().length > 0 || a.contenu.trim().length > 0),
@@ -465,6 +481,7 @@ export default function NouveauArretePage() {
     const communeChoisie = COMMUNES.find((c) => c.id === communeId);
     // Champs juridiques (arrêté complexe)
     const donneesJuridiques = {
+      donnees_formulaire: { ...valeurs },
       considerants: considerants.filter((c) => c.trim().length > 0),
       derogations: derogations.filter((d) => d.trim().length > 0),
       articles_personnalises: articlesPerso.filter((a) => a.titre.trim().length > 0 || a.contenu.trim().length > 0),
