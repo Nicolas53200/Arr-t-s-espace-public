@@ -1,4 +1,5 @@
-import { createContext, useContext, useReducer, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useReducer, useCallback, useEffect, type ReactNode } from "react";
+import { useTenant } from "@/contexts/TenantContext";
 import type { EntreeAudit, ActionAudit } from "@/types";
 import { useAuth } from "@/contexts/AuthContext";
 
@@ -8,12 +9,15 @@ interface AuditState {
 
 type AuditAction =
   | { type: "LOG"; entree: EntreeAudit }
+  | { type: "SET"; journal: EntreeAudit[] }
   | { type: "CLEAR" };
 
 function auditReducer(state: AuditState, action: AuditAction): AuditState {
   switch (action.type) {
     case "LOG":
       return { journal: [action.entree, ...state.journal] };
+    case "SET":
+      return { journal: action.journal };
     case "CLEAR":
       return { journal: [] };
     default:
@@ -152,8 +156,20 @@ interface AuditContextValue {
 const AuditContext = createContext<AuditContextValue | null>(null);
 
 export function AuditProvider({ children }: { children: ReactNode }) {
-  const [state, dispatch] = useReducer(auditReducer, { journal: JOURNAL_INITIAL });
+  const { tenant } = useTenant();
+  const tenantId = tenant.id;
+  const [state, dispatch] = useReducer(auditReducer, {
+    journal: tenantId === "tenant_saint_avoye" ? JOURNAL_INITIAL : [],
+  });
   const { user } = useAuth();
+
+  // Les entrées de démonstration appartiennent uniquement à Saint-Avoye.
+  useEffect(() => {
+    dispatch({
+      type: "SET",
+      journal: tenantId === "tenant_saint_avoye" ? JOURNAL_INITIAL : [],
+    });
+  }, [tenantId]);
 
   const logAction = useCallback(
     (
