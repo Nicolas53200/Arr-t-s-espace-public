@@ -71,7 +71,7 @@ export function creerBasesLegalesNationales(prefixeId: string): Reference[] {
       id: `${prefixeId}_bl_code_route_r411_25`,
       code: "cr_r411_25",
       categorie: "base_legale",
-      label: "Code de la route — Art. R.411-25 (pouvoir de réglementation du maire sur les voies communales)",
+      label: "Code de la route — Art. R.411-25 (signalisation routière et opposabilité des prescriptions)",
       titulaire: null,
       numero: "R.411-25",
       date: "2001-09-21",
