@@ -265,18 +265,33 @@ export function ouvrirApercuPdf(
 ): void {
   const commune = extraireNomCommune(nomCommune);
   const refsActives = references.filter((r) => r.actif);
+  const referencesLocales = refsActives.filter((r) => r.categorie !== "base_legale");
+  const fermetureCirculation = arrete.type_code === "circulation_interdite" ||
+    arrete.troncons.some((t) => t.impact === "circulation_interdite");
 
-  // Trier : bases légales nationales d'abord, puis références locales
-  const basesLegales = refsActives.filter((r) => r.categorie === "base_legale");
-  const refsLocales = refsActives.filter((r) => r.categorie !== "base_legale");
-  const refsTriees = [...basesLegales, ...refsLocales];
+  const visasNationaux = fermetureCirculation
+    ? [
+        "Code général des collectivités territoriales, art. L. 2212-2",
+        "Code général des collectivités territoriales, art. L. 2213-1",
+        "Code général des collectivités territoriales, art. L. 2213-2",
+        "Code de la route, art. R. 411-21-1",
+        "Code de la route, art. R. 411-25",
+      ].map((label) => `<p class="visa">VU ${escapeHtml(label)} ;</p>`)
+    : refsActives
+        .filter((r) => r.categorie === "base_legale")
+        .filter((r) => r.code !== "cgct_l2212_4")
+        .filter((r) => r.code !== "cspi_l211_1" || ["manifestation", "manifestation_sportive", "marche"].includes(arrete.type_code))
+        .map((r) => {
+          const label = r.code === "cr_r411_25"
+            ? "Code de la route — art. R. 411-25 (signalisation des prescriptions)"
+            : r.label;
+          return `<p class="visa">VU ${escapeHtml(label)} ;</p>`;
+        });
 
-  const visasHtml = refsTriees
-    .map(
-      (r) =>
-        `<p class="visa">VU ${escapeHtml(r.label)} (n° ${escapeHtml(r.numero)} du ${formatDateFr(r.date)}) ;</p>`,
-    )
-    .join("\n");
+  const visasHtml = [
+    ...visasNationaux,
+    ...referencesLocales.map((r) => `<p class="visa">VU ${escapeHtml(r.label)} (n° ${escapeHtml(r.numero)} du ${formatDateFr(r.date)}) ;</p>`),
+  ].join("\n");
 
   const voiesDetailHtml = buildArticleVoiesHtml(arrete.troncons, arrete.voies);
   const deviationHtml = buildArticleDeviationHtml(arrete);
@@ -582,7 +597,7 @@ export function ouvrirApercuPdf(
   <p class="maire">${escapeHtml(titreMaire.toUpperCase())} DE ${escapeHtml(commune.toUpperCase())},</p>
 
   ${
-    refsActives.length > 0
+    visasHtml.length > 0
       ? `<p class="section-titre">VU :</p>\n${visasHtml}`
       : ""
   }
