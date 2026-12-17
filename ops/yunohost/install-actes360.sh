@@ -13,6 +13,9 @@ readonly ENV_FILE="${ENV_DIR}/actes360.env"
 readonly SERVICE_FILE="/etc/systemd/system/actes360.service"
 readonly SOURCE_URL="https://github.com/Nicolas53200/Arr-t-s-espace-public.git"
 readonly SOURCE_BRANCH="feat/persistent-backend-postgres"
+readonly NODE_VERSION="v22.24.0"
+readonly NODE_INSTALL_DIR="/opt/node-actes360"
+readonly NODE_BIN_DIR="${NODE_INSTALL_DIR}/bin"
 
 if [[ -e "${ENV_FILE}" || -e "${SERVICE_FILE}" ]]; then
   echo "Une installation Actes360 est déjà configurée (/etc/actes360 ou son service). Arrêt pour protéger ses données." >&2
@@ -20,21 +23,23 @@ if [[ -e "${ENV_FILE}" || -e "${SERVICE_FILE}" ]]; then
 fi
 
 # useradd initially created its skeleton in /opt/actes360 on the first attempt.
-# Move that empty application-account home aside before cloning into the path.
+# Move that account home aside. If the source was already cloned, keep it and resume.
 if [[ -d "${APP_DIR}" ]]; then
   APP_HOME="$(getent passwd "${APP_NAME}" | cut -d: -f6 || true)"
   APP_OWNER="$(stat -c '%U' "${APP_DIR}")"
   if [[ "${APP_HOME}" == "${APP_DIR}" && "${APP_OWNER}" == "${APP_NAME}" ]]; then
     usermod --home /var/lib/actes360 --move-home "${APP_NAME}"
+  elif [[ -d "${APP_DIR}/.git" && "$(git -C "${APP_DIR}" remote get-url origin)" == "${SOURCE_URL}" ]]; then
+    : # Resume the earlier clone after a failed dependency install.
   else
-    echo "${APP_DIR} existe déjà et ne correspond pas au répertoire temporaire du compte Actes360. Arrêt sans modification." >&2
+    echo "${APP_DIR} existe déjà et ne correspond ni au compte temporaire ni au dépôt Actes360 attendu. Arrêt sans modification." >&2
     exit 1
   fi
 fi
 
-read -r -p "Nom de la commune de test (ex. Château-Gontier-sur-Mayenne) : " TENANT_NAME
+read -r -p "Nom de la commune : " TENANT_NAME
 read -r -p "Code postal : " TENANT_POSTAL_CODE
-read -r -p "SIREN de test (9 chiffres) : " TENANT_SIREN
+read -r -p "SIREN de la commune (9 chiffres) : " TENANT_SIREN
 read -r -p "Nom de l'administrateur : " ADMIN_NAME
 read -r -p "Courriel de connexion : " ADMIN_EMAIL
 read -r -s -p "Mot de passe administrateur (12 caractères minimum, lettres/chiffres/_/-) : " ADMIN_PASSWORD
@@ -47,13 +52,23 @@ fi
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y git nodejs npm postgresql postgresql-contrib openssl ca-certificates curl
+apt-get install -y git postgresql postgresql-contrib openssl ca-certificates curl xz-utils
 
-NODE_MAJOR="$(node -p 'Number(process.versions.node.split(".")[0])')"
-if (( NODE_MAJOR < 18 )); then
-  echo "Node.js 18 ou plus récent est requis ; version détectée : $(node --version)" >&2
-  exit 1
-fi
+case "$(uname -m)" in
+  x86_64) NODE_ARCH="x64" ;;
+  aarch64|arm64) NODE_ARCH="arm64" ;;
+  *) echo "Architecture non prise en charge pour Node.js : $(uname -m)" >&2; exit 1 ;;
+esac
+NODE_DIST="node-${NODE_VERSION}-linux-${NODE_ARCH}"
+NODE_TARBALL="${NODE_DIST}.tar.xz"
+NODE_TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "${NODE_TMP_DIR}"' EXIT
+curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/${NODE_TARBALL}" -o "${NODE_TMP_DIR}/${NODE_TARBALL}"
+curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt" -o "${NODE_TMP_DIR}/SHASUMS256.txt"
+(cd "${NODE_TMP_DIR}" && grep "  ${NODE_TARBALL}$" SHASUMS256.txt | sha256sum --check --status)
+tar -xJf "${NODE_TMP_DIR}/${NODE_TARBALL}" -C /opt
+ln -sfn "/opt/${NODE_DIST}" "${NODE_INSTALL_DIR}"
+"${NODE_BIN_DIR}/node" --version
 
 systemctl enable --now postgresql
 if ! id "${APP_NAME}" >/dev/null 2>&1; then
@@ -72,10 +87,15 @@ SELECT 'CREATE DATABASE actes360 OWNER actes360'
 WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = 'actes360')\gexec
 SQL
 
-git clone --depth 1 --branch "${SOURCE_BRANCH}" "${SOURCE_URL}" "${APP_DIR}"
+if [[ -d "${APP_DIR}/.git" ]]; then
+  git -C "${APP_DIR}" fetch --depth 1 origin "${SOURCE_BRANCH}"
+  git -C "${APP_DIR}" checkout -B "${SOURCE_BRANCH}" FETCH_HEAD
+else
+  git clone --depth 1 --branch "${SOURCE_BRANCH}" "${SOURCE_URL}" "${APP_DIR}"
+fi
 chown -R "${APP_NAME}:${APP_NAME}" "${APP_DIR}"
-runuser -u "${APP_NAME}" -- npm --prefix "${APP_DIR}" ci
-runuser -u "${APP_NAME}" -- npm --prefix "${APP_DIR}" run build
+runuser -u "${APP_NAME}" -- env PATH="${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" npm --prefix "${APP_DIR}" ci
+runuser -u "${APP_NAME}" -- env PATH="${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" npm --prefix "${APP_DIR}" run build
 
 install -d -o root -g "${APP_NAME}" -m 0750 "${ENV_DIR}"
 umask 027
@@ -109,7 +129,8 @@ User=${APP_NAME}
 Group=${APP_NAME}
 WorkingDirectory=${APP_DIR}
 EnvironmentFile=${ENV_FILE}
-ExecStart=/usr/bin/npm run server
+ExecStart=${NODE_BIN_DIR}/npm run server
+Environment=PATH=${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
