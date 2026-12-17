@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { Plus, Filter, Eye, Clock, X, Calendar, ChevronUp, ChevronDown, ChevronLeft, ChevronRight, Globe, ExternalLink } from "lucide-react";
 import { useArretes } from "@/contexts/ArretesContext";
+import { useTenant } from "@/contexts/TenantContext";
 import { AUJOURD_HUI } from "@/config/constants";
 import { COULEUR_TYPE } from "@/config/theme";
 import { TYPES_ARRETE } from "@/data/types-arrete";
@@ -16,6 +17,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 export default function CartePage() {
   const navigate = useNavigate();
   const { actifs, arretes } = useArretes();
+  const { tenant } = useTenant();
   const [filtreTypes, setFiltreTypes] = useState<Set<string>>(new Set());
   const [arreteSelectionne, setArreteSelectionne] = useState<Arrete | null>(null);
   const [showFuturs, setShowFuturs] = useState(true);
@@ -104,6 +106,7 @@ export default function CartePage() {
       <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 320px", gap: 18, alignItems: "start" }}>
         <CarteLeaflet
           arretes={arretesAffiches}
+          centre={tenant.centre_geo}
           onSelectArrete={setArreteSelectionne}
           arreteSelectionne={arreteSelectionne}
         />
