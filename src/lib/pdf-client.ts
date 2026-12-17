@@ -308,6 +308,7 @@ export function ouvrirApercuPdf(
         "Code général des collectivités territoriales, art. L. 2213-2",
         ...(motifTravaux ? ["Code de la route, art. R. 411-21-1"] : []),
         "Code de la route, art. R. 411-25",
+        "Arrêté du 24 novembre 1967 relatif à la signalisation des routes et des autoroutes, art. 4",
       ].map((label) => `<p class="visa">VU ${escapeHtml(label)} ;</p>`)
     : refsActives
         .filter((r) => r.categorie === "base_legale")
