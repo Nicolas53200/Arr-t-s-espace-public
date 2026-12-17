@@ -29,7 +29,8 @@ describe("fmtDateCourte", () => {
 
 describe("isFutur", () => {
   it("détecte une date future", () => {
-    expect(isFutur("2026-09-01")).toBe(true);
+    const dateFuture = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString().slice(0, 10);
+    expect(isFutur(dateFuture)).toBe(true);
   });
 
   it("détecte une date passée", () => {
