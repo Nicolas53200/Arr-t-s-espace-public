@@ -215,8 +215,8 @@ export default function NouveauArretePage() {
     if (!typeArrete) return [] as string[];
     return typeArrete.champs
       .filter((c) => {
-        if (c.type === "bool") return false;
-        if (c.type === "adresse") return typeArrete.code === "circulation_interdite" && c.id === "localisation";
+        // Les champs adresse sont renseignés dans les blocs voies/carte, pas dans cette liste.
+        if (c.type === "bool" || c.type === "adresse") return false;
         if (c.id === "itineraire_deviation") return valeurs["deviation"] === true;
         return true;
       })
