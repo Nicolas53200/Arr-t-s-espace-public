@@ -67,6 +67,7 @@ export interface Troncon {
   coordonnees?: [number, number][];
   geometrie_type?: "LineString" | "Polygon";
   label?: string;
+  geocodage_statut?: "en_cours" | "a_tracer";
 }
 
 export type TypeAnnotationCarte = "sens_course" | "passage_secours" | "traversee_autorisee" | "point_rassemblement" | "point_libre";
