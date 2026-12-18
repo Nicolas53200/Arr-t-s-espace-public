@@ -68,6 +68,7 @@ interface ArretesContextValue {
   actifs: Arrete[];
   historique: Arrete[];
   dispatch: React.Dispatch<ArretesAction>;
+  persister: (action: ArretesAction) => Promise<boolean>;
   loading: boolean;
   error: string | null;
   recharger: () => void;
@@ -127,9 +128,9 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
     }
   }, [shouldUseMock, isAuthenticated]);
 
-  const dispatch = useCallback<React.Dispatch<ArretesAction>>((action) => {
+  const persister = useCallback(async (action: ArretesAction): Promise<boolean> => {
     dispatchReducer(action);
-    if (shouldUseMock || !isAuthenticated || action.type === "SET_ALL") return;
+    if (shouldUseMock || !isAuthenticated || action.type === "SET_ALL") return true;
     const operation = action.type === "ADD"
       ? ArretesService.creer(action.arrete)
       : action.type === "UPDATE" && action.updates.statut === "abroge"
@@ -137,7 +138,8 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
         : action.type === "UPDATE"
           ? ArretesService.modifier(action.id, action.updates)
           : ArretesService.transition(action.id, action.nouveauStatut, action.auteur, action.commentaire);
-    void operation.then((response) => {
+    try {
+      const response = await operation;
       if (response.success && response.data) {
         const canonical = response.data;
         if (action.type === "ADD") {
@@ -145,15 +147,23 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
         } else {
           dispatchReducer({ type: "UPDATE", id: action.id, updates: canonical });
         }
+        setError(null);
+        return true;
       } else {
+        await chargerDepuisApi();
         setError(response.error ?? "L'enregistrement dans la base a échoué.");
-        void chargerDepuisApi();
+        return false;
       }
-    }).catch((err: unknown) => {
+    } catch (err) {
+      await chargerDepuisApi();
       setError(err instanceof Error ? err.message : "L'enregistrement dans la base a échoué.");
-      void chargerDepuisApi();
-    });
+      return false;
+    }
   }, [shouldUseMock, isAuthenticated, chargerDepuisApi]);
+
+  const dispatch = useCallback<React.Dispatch<ArretesAction>>((action) => {
+    void persister(action);
+  }, [persister]);
 
   useEffect(() => {
     void chargerDepuisApi();
@@ -164,7 +174,7 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
 
   return (
     <ArretesContext.Provider
-      value={{ arretes, actifs, historique, dispatch, loading, error, recharger: chargerDepuisApi }}
+      value={{ arretes, actifs, historique, dispatch, persister, loading, error, recharger: chargerDepuisApi }}
     >
       {children}
     </ArretesContext.Provider>
