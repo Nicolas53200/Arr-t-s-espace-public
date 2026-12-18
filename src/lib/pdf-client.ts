@@ -202,6 +202,13 @@ function extraireNomCommune(nomTenant: string): string {
   return nomTenant.replace(/^Ville de /, "");
 }
 
+function titrePrincipalPdf(arrete: Arrete): string {
+  if (["circulation_interdite", "travaux", "alternat"].includes(arrete.type_code)) return "Réglementation temporaire de la circulation";
+  if (arrete.type_code === "stationnement_interdit") return "Réglementation temporaire du stationnement";
+  if (["manifestation", "manifestation_sportive", "marche"].includes(arrete.type_code)) return "Réglementation temporaire de la circulation";
+  return arrete.type_label;
+}
+
 function buildConsiderantsHtml(arrete: Arrete): string {
   const custom = arrete.considerants?.filter((c) => c.trim().length > 0) ?? [];
   const donnees = arrete.donnees_formulaire ?? {};
@@ -248,7 +255,7 @@ function buildResumeHtml(arrete: Arrete): string {
   const pourquoi = [motif, justification].filter(Boolean).join(" — ");
 
   return `<section class="resume-faits" aria-label="Résumé de la mesure">
-    <h2>EN BREF</h2>
+    <h2>EN BREF — POUR COMPRENDRE IMMÉDIATEMENT LA MESURE</h2>
     <p><strong>MESURE</strong><span>${escapeHtml(quoi || arrete.titre)}</span></p>
     <p><strong>LIEU CONCERNÉ</strong><span>${escapeHtml(voies || "Lieu à préciser")}</span></p>
     <p><strong>PÉRIODE D’APPLICATION</strong><span>Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}</span></p>
@@ -393,13 +400,13 @@ function buildArticlesHtml(
   return html;
 }
 
-export function ouvrirApercuPdf(
+export function genererHtmlApercuPdf(
   arrete: Arrete,
   references: Reference[],
   nomCommune: string,
   codePostal: string,
   tenant?: TenantInfo,
-): void {
+): string {
   const commune = extraireNomCommune(nomCommune);
   const refsActives = references.filter((r) => r.actif);
   const referencesLocales = arrete.references_locales_snapshot?.length
@@ -443,15 +450,11 @@ export function ouvrirApercuPdf(
 
   const logoHtml = tenant?.logo
     ? `<img src="${tenant.logo}" alt="" class="logo-mairie" />`
-    : "";
-
-  const deviseHtml = tenant?.devise
-    ? `<div class="devise">${escapeHtml(tenant.devise)}</div>`
-    : "";
+    : `<div class="logo-placeholder">LOGO<br>DE LA VILLE</div>`;
 
   const adresseHtml = tenant?.adresse
     ? `<div class="adresse-mairie">${escapeHtml(tenant.adresse)}</div>`
-    : `<div class="code-postal">Code postal : ${escapeHtml(codePostal)}</div>`;
+    : "";
 
   const contactHtml = [
     tenant?.telephone ? `Tel. ${escapeHtml(tenant.telephone)}` : "",
@@ -460,6 +463,11 @@ export function ouvrirApercuPdf(
 
   const titreMaire = tenant?.titre_maire ?? "Le Maire";
   const nomMaire = tenant?.nom_maire ?? arrete.cree_par;
+  const codeDepartement = codePostal.match(/^(\d{2,3})/)?.[1] ?? "";
+  const enteteDepartement = codeDepartement === "53" ? "Département de la Mayenne" : codeDepartement ? `Département n° ${codeDepartement}` : "";
+  const titrePrincipal = titrePrincipalPdf(arrete);
+  const lieux = [...new Set(arrete.troncons.map((t) => t.label?.trim()).filter((v): v is string => !!v))];
+  const sousTitre = [arrete.titre, lieux.length ? lieux.join(", ") : ""].filter(Boolean).join(" — ");
   const tamponHtml = tenant?.tampon
     ? `<img src="${tenant.tampon}" alt="Cachet officiel" class="tampon-mairie" />`
     : "";
@@ -472,51 +480,38 @@ export function ouvrirApercuPdf(
 <style>
   @page {
     size: A4;
-    margin: 25mm 20mm 20mm 20mm;
+    margin: 16mm 18mm 16mm 18mm;
   }
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body {
     font-family: "Times New Roman", "Liberation Serif", Times, serif;
-    font-size: 12pt;
-    line-height: 1.5;
+    font-size: 11pt;
+    line-height: 1.34;
     color: #1C1F1B;
-    max-width: 170mm;
+    max-width: 174mm;
     margin: 0 auto;
     padding: 10mm;
   }
   @media print {
     body { padding: 0; max-width: none; }
   }
-  .header {
-    text-align: center;
-    margin-bottom: 20pt;
-  }
-  .header.has-logo {
-    display: flex;
-    align-items: center;
-    gap: 14pt;
-    text-align: left;
-  }
-  .header.has-logo .header-infos {
-    flex: 1;
-  }
+  .header { display: grid; grid-template-columns: 17mm minmax(0, 1fr) 54mm; align-items: center; gap: 4mm; text-align: left; margin-bottom: 12pt; padding-bottom: 8pt; border-bottom: 1px solid #D8D5C8; }
+  .header-infos { min-width: 0; }
+  .header-authority { text-align: right; font: 8.5pt/1.45 Arial, sans-serif; color: #6B6A60; letter-spacing: 0.06em; text-transform: uppercase; }
+  .logo-placeholder { width: 17mm; height: 15mm; border: 1px dashed #9AAFC4; color: #6B6A60; display: flex; align-items: center; justify-content: center; text-align: center; font: bold 6.5pt/1.15 Arial, sans-serif; }
   .logo-mairie {
-    max-height: 60pt;
-    max-width: 120pt;
-    margin-bottom: 8pt;
+    width: 17mm;
+    height: 15mm;
     object-fit: contain;
   }
   .header.has-logo .logo-mairie {
-    flex: 0 0 34mm;
-    max-width: 34mm;
-    max-height: 24mm;
+    max-width: 17mm;
+    max-height: 15mm;
     margin: 0;
   }
-  .header.has-logo .republique {
-    text-align: left;
-  }
   .header .republique {
-    font-size: 10pt;
+    display: none;
+    font-size: 8pt;
     color: #6B6A60;
     letter-spacing: 0.1em;
     text-transform: uppercase;
@@ -528,11 +523,11 @@ export function ouvrirApercuPdf(
     margin: 2pt 0 4pt;
   }
   .header .commune {
-    font-size: 16pt;
+    font: bold 15pt Arial, sans-serif;
     font-weight: bold;
     color: #1E3A5F;
     text-transform: uppercase;
-    margin: 4pt 0;
+    margin: 0 0 3pt;
   }
   .header .adresse-mairie {
     font-size: 9pt;
@@ -554,7 +549,7 @@ export function ouvrirApercuPdf(
   }
   .titre-arrete {
     text-align: center;
-    margin-bottom: 18pt;
+    margin: 10pt 0 12pt;
   }
   .titre-arrete .label-arrete {
     font-size: 9pt;
@@ -563,14 +558,14 @@ export function ouvrirApercuPdf(
     letter-spacing: 0.15em;
   }
   .titre-arrete .numero {
-    font-size: 13pt;
+    font-size: 11pt;
     font-weight: bold;
     color: #1E3A5F;
     margin: 4pt 0;
     font-family: "Courier New", Courier, monospace;
   }
   .titre-arrete .titre {
-    font-size: 14pt;
+    font-size: 15pt;
     font-weight: bold;
     margin: 4pt 0;
   }
@@ -582,11 +577,11 @@ export function ouvrirApercuPdf(
     text-align: center;
     font-weight: bold;
     font-size: 12pt;
-    margin: 14pt 0;
+    margin: 9pt 0;
   }
   .visa {
-    font-size: 11pt;
-    margin: 2pt 0 2pt 20pt;
+    font-size: 10.5pt;
+    margin: 1pt 0 1pt 20pt;
     text-indent: -20pt;
     padding-left: 20pt;
   }
@@ -594,25 +589,27 @@ export function ouvrirApercuPdf(
     font-size: 11pt;
     font-weight: bold;
     text-decoration: underline;
-    margin: 12pt 0 6pt;
+    margin: 8pt 0 4pt;
   }
   .considerant {
-    font-size: 11pt;
-    margin: 2pt 0 2pt 20pt;
+    font-size: 10.5pt;
+    margin: 1pt 0 1pt 20pt;
   }
   .arrete-header {
     text-align: center;
     font-size: 14pt;
     font-weight: bold;
     color: #1E3A5F;
-    margin: 18pt 0 12pt;
+    margin: 12pt 0 8pt;
     letter-spacing: 0.2em;
   }
   .article {
-    margin-bottom: 12pt;
+    margin-bottom: 8pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   .article-titre {
-    font-size: 11pt;
+    font-size: 10.5pt;
     font-weight: bold;
     text-decoration: underline;
     margin-bottom: 4pt;
@@ -642,8 +639,8 @@ export function ouvrirApercuPdf(
   .annexe-plan svg { display: block; width: 100%; max-height: 225mm; }
   .annexe-plan .annexe-note { margin-top: 8pt; font-style: italic; }
   .resume-faits {
-    margin: 8pt 0 18pt;
-    padding: 10pt 12pt;
+    margin: 7pt 0 12pt;
+    padding: 8pt 10pt;
     border: 1px solid #C8D6E5;
     border-left: 4px solid #1E3A5F;
     background: #F4F7FA;
@@ -698,7 +695,7 @@ export function ouvrirApercuPdf(
     justify-content: flex-end;
     align-items: flex-start;
     gap: 20pt;
-    margin-top: 24pt;
+    margin-top: 16pt;
   }
   .tampon-mairie {
     max-height: 90pt;
@@ -734,7 +731,7 @@ export function ouvrirApercuPdf(
     font-size: 9pt;
   }
   .footer {
-    margin-top: 36pt;
+    margin-top: 20pt;
     padding-top: 8pt;
     border-top: 1px solid #D8D5C8;
     font-size: 8pt;
@@ -789,24 +786,24 @@ export function ouvrirApercuPdf(
   <button onclick="window.print()">Imprimer</button>
 </div>
 <div class="page">
-  <div class="header${tenant?.logo ? " has-logo" : ""}">
+  <div class="header">
     ${logoHtml}
     <div class="header-infos">
-      <div class="republique">Republique Francaise</div>
-      ${deviseHtml}
       <div class="commune">Mairie de ${escapeHtml(commune)}</div>
+      <div class="devise">Acte de police de la circulation</div>
       ${adresseHtml}
       ${contactHtml ? `<div class="contact-mairie">${contactHtml}</div>` : ""}
     </div>
+    <div class="header-authority">République française<br>${enteteDepartement ? `${escapeHtml(enteteDepartement)}<br>` : ""}Arrêté municipal</div>
   </div>
 
   <hr class="separator">
 
   <div class="titre-arrete">
-    <div class="label-arrete">Arrete Municipal</div>
+    <div class="label-arrete">Arrêté municipal</div>
     <div class="numero">${escapeHtml(arrete.numero)}</div>
-    <div class="titre">${escapeHtml(arrete.titre)}</div>
-    <div class="type-label">Type : ${escapeHtml(arrete.type_label)}</div>
+    <div class="titre">${escapeHtml(titrePrincipal)}</div>
+    <div class="type-label">${escapeHtml(sousTitre)}</div>
   </div>
 
   ${buildResumeHtml(arrete)}
@@ -822,7 +819,7 @@ export function ouvrirApercuPdf(
   <p class="section-titre">CONSIDERANT :</p>
   ${buildConsiderantsHtml(arrete)}
 
-  <div class="arrete-header">ARRETE</div>
+  <div class="arrete-header">ARRÊTÉ</div>
 
   ${alerteComplementsHtml}
 
@@ -855,6 +852,17 @@ export function ouvrirApercuPdf(
 </body>
 </html>`;
 
+  return html;
+}
+
+export function ouvrirApercuPdf(
+  arrete: Arrete,
+  references: Reference[],
+  nomCommune: string,
+  codePostal: string,
+  tenant?: TenantInfo,
+): void {
+  const html = genererHtmlApercuPdf(arrete, references, nomCommune, codePostal, tenant);
   const fenetre = window.open("", "_blank");
   if (fenetre) {
     fenetre.document.write(html);
