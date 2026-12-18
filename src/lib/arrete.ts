@@ -14,7 +14,7 @@ export function estActif(a: Arrete): boolean {
 }
 
 export function genNum(suffixe: string, idx: number): string {
-  return `AR-2026-${String(idx).padStart(4, "0")}-${suffixe}`;
+  return `AR-${new Date().getFullYear()}-${String(idx).padStart(4, "0")}-${suffixe}`;
 }
 
 /**
