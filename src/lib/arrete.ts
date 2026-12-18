@@ -6,6 +6,8 @@ export function estExpire(a: Arrete): boolean {
 }
 
 export function estEnHistorique(a: Arrete): boolean {
+  // Un brouillon doit rester retrouvable même si sa période prévue est passée.
+  if (a.statut === "brouillon") return false;
   return estExpire(a) || a.statut === "abroge";
 }
 
