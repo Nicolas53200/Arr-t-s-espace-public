@@ -175,6 +175,7 @@ export default function LandingPage() {
         <p style={{ fontSize: 11, color: "#A6A399", margin: 0 }}>
           Actes360 est un produit Ignis Nova — Ignis Innovation
         </p>
+        {!ENV.USE_MOCK && <a href="/platform/login" style={{ display: "inline-block", marginTop: 8, fontSize: 10, color: "#A6A399" }}>Administration plateforme</a>}
       </div>
 
       {/* Modal Super Admin */}

@@ -1,6 +1,6 @@
 import { useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import { Building2, Plus, Copy, Check, ArrowLeft, X, ToggleLeft, ToggleRight, Mail, Key, Lock, MapPin, Trash2 } from "lucide-react";
+import { Building2, Plus, Copy, Check, ArrowLeft, X, ToggleLeft, ToggleRight, Mail, Key, MapPin, Trash2 } from "lucide-react";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import {
   getCollectivites,
@@ -169,13 +169,8 @@ export default function SuperAdminPage() {
                       <span style={{ fontSize: 13, color: "#1C1F1B" }}>{c.email_admin}</span>
                     </div>
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 4 }}>
-                    <Lock size={14} color="#1E3A5F" />
-                    <span style={{ fontSize: 12, color: "#6B6A60" }}>Mot de passe :</span>
-                    <span style={{ fontSize: 13, fontFamily: "'IBM Plex Mono', monospace", color: "#1E3A5F", fontWeight: 600 }}>{c.mot_de_passe}</span>
-                  </div>
                   <p style={{ fontSize: 11, color: "#6B6A60", margin: "10px 0 0", lineHeight: 1.5 }}>
-                    Communiquez le code d'acces, l'email et le mot de passe a l'administrateur de la collectivite. Il devra saisir le code sur la page d'accueil d'Actes360, puis se connecter avec ses identifiants.
+                    Le mot de passe n'est jamais affiché. Transmettez le code commune et utilisez le parcours d'invitation sécurisé pour créer le premier accès.
                   </p>
                 </div>
               )}

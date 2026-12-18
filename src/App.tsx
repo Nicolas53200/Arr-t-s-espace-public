@@ -29,6 +29,8 @@ import FaqPage from "@/pages/FaqPage";
 import CartePubliquePage from "@/pages/CartePubliquePage";
 import FluxPage from "@/pages/FluxPage";
 import NotFoundPage from "@/pages/NotFoundPage";
+import { ChangePasswordPage, ForgotPasswordPage, InvitationPage, ResetPasswordPage } from "@/pages/AccessPages";
+import { PlatformAdminPage, PlatformLoginPage } from "@/pages/PlatformAccessPages";
 import "@/styles/global.css";
 import "leaflet/dist/leaflet.css";
 import "@/styles/leaflet-overrides.css";
@@ -63,13 +65,18 @@ export default function App() {
                       <Routes>
                         {/* Public routes */}
                         <Route path="bienvenue" element={<LandingPage />} />
-        <Route path="super-admin" element={ENV.USE_MOCK ? <SuperAdminPage /> : <Navigate to="/bienvenue" replace />} />
+        <Route path="super-admin" element={ENV.USE_MOCK ? <SuperAdminPage /> : <PlatformAdminPage />} />
+        <Route path="platform/login" element={ENV.USE_MOCK ? <Navigate to="/super-admin" replace /> : <PlatformLoginPage />} />
                         <Route path="login" element={<LoginPage />} />
+                        <Route path="invitation" element={<InvitationPage />} />
+                        <Route path="mot-de-passe/oublie" element={<ForgotPasswordPage />} />
+                        <Route path="mot-de-passe/reinitialiser" element={<ResetPasswordPage />} />
                         <Route path="carte-publique" element={<CartePubliquePage />} />
                         <Route path="flux" element={<FluxPage />} />
 
                         {/* Protected routes */}
                         <Route element={<RouteProtegee />}>
+                          <Route path="mon-compte/mot-de-passe" element={<ChangePasswordPage />} />
                           <Route element={<AppShell />}>
                             <Route index element={<AccueilPage />} />
                             <Route path="actifs" element={<ActifsPage />} />

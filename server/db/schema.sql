@@ -32,6 +32,42 @@ CREATE TABLE users (
 CREATE INDEX idx_users_tenant_id ON users(tenant_id);
 CREATE INDEX idx_users_email ON users(email);
 
+CREATE TABLE user_invitations (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  nom TEXT NOT NULL,
+  role VARCHAR(20) NOT NULL CHECK (role IN ('admin', 'redacteur', 'lecteur')),
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  invited_by UUID,
+  accepted_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_user_invitations_tenant_email ON user_invitations(tenant_id, lower(email));
+
+CREATE TABLE password_reset_tokens (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
+  user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX idx_password_reset_user ON password_reset_tokens(tenant_id, user_id);
+
+CREATE TABLE platform_admins (
+  id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+  nom TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  actif BOOLEAN NOT NULL DEFAULT true,
+  derniere_connexion TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- =============================================================
 -- Table : arretes
 -- =============================================================
@@ -78,6 +114,8 @@ CREATE TABLE references_permanentes (
   date_debut_validite DATE,
   date_fin_validite   DATE,
   historique          JSONB NOT NULL DEFAULT '[]'::jsonb,
+  texte_applicable    TEXT,
+  document            JSONB,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
@@ -113,7 +151,21 @@ CREATE INDEX idx_audit_log_created_at ON audit_log(created_at);
 -- Users
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 CREATE POLICY tenant_isolation_users ON users
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid);
+  USING (
+    tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid
+    OR lower(email) = current_setting('app.login_email', true)
+  )
+  WITH CHECK (tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE user_invitations ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_user_invitations ON user_invitations
+  USING (tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid OR token_hash = current_setting('app.invitation_hash', true))
+  WITH CHECK (tenant_id = current_setting('app.current_tenant_id')::uuid);
+
+ALTER TABLE password_reset_tokens ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_password_reset_tokens ON password_reset_tokens
+  USING (tenant_id = nullif(current_setting('app.current_tenant_id', true), '')::uuid OR token_hash = current_setting('app.password_reset_hash', true))
+  WITH CHECK (tenant_id = current_setting('app.current_tenant_id')::uuid);
 
 -- Arrêtés
 ALTER TABLE arretes ENABLE ROW LEVEL SECURITY;

@@ -9,8 +9,9 @@ fi
 readonly APP_NAME="actes360"
 readonly APP_DIR="/opt/actes360"
 readonly SOURCE_URL="https://github.com/Nicolas53200/Arr-t-s-espace-public.git"
-readonly SOURCE_BRANCH="feat/persistent-backend-postgres"
+readonly SOURCE_BRANCH="feat/commune-access-management"
 readonly NODE_BIN_DIR="/opt/node-actes360/bin"
+readonly PUBLIC_APP_URL="https://actes360.ignis-nova.nohost.me"
 
 if [[ ! -d "${APP_DIR}/.git" || ! -f /etc/actes360/actes360.env || ! -f /etc/systemd/system/actes360.service ]]; then
   echo "Actes360 ne semble pas installé complètement. Aucun changement effectué." >&2
@@ -25,6 +26,10 @@ fi
 if [[ -n "$(git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" status --porcelain --untracked-files=no)" ]]; then
   echo "Le dépôt contient des modifications locales. Elles doivent être examinées avant la mise à jour." >&2
   exit 1
+fi
+
+if ! grep -q '^PUBLIC_APP_URL=' /etc/actes360/actes360.env; then
+  printf '\nPUBLIC_APP_URL=%s\n' "${PUBLIC_APP_URL}" >> /etc/actes360/actes360.env
 fi
 
 git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" fetch --depth 1 origin "${SOURCE_BRANCH}"

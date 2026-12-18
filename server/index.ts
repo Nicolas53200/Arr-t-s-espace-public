@@ -9,7 +9,7 @@ import { requireAuth } from "./middleware/auth.js";
 import { extractTenant } from "./middleware/tenant.js";
 import { closePool, getPool } from "./db/pool.js";
 import { runMigrations } from "./db/migrate.js";
-import { createBootstrapAccountIfConfigured } from "./db/bootstrap.js";
+import { createBootstrapAccountIfConfigured, createBootstrapPlatformAdminIfConfigured } from "./db/bootstrap.js";
 import authRoutes from "./routes/auth.js";
 import publicRoutes from "./routes/public.js";
 import arretesRoutes from "./routes/arretes.js";
@@ -17,6 +17,7 @@ import referencesRoutes from "./routes/references.js";
 import notificationsRoutes from "./routes/notifications.js";
 import auditRoutes from "./routes/audit.js";
 import adminRoutes from "./routes/admin.js";
+import platformRoutes from "./routes/platform.js";
 
 const app = express();
 const PORT = Number.parseInt(process.env.PORT ?? "3001", 10);
@@ -39,6 +40,7 @@ app.get("/api/health", async (_req, res) => {
 
 app.use("/api/public", publicRoutes);
 app.use("/api/auth", authRoutes);
+app.use("/api/platform", platformRoutes);
 
 // Every private API route authenticates before tenant resolution. The tenant
 // middleware trusts the signed JWT and rejects a conflicting client header.
@@ -71,6 +73,7 @@ export async function startServer(): Promise<void> {
   }
   await runMigrations();
   await createBootstrapAccountIfConfigured();
+  await createBootstrapPlatformAdminIfConfigured();
   const server = app.listen(PORT, "127.0.0.1", () => {
     console.log(`Serveur Actes360 démarré sur le port ${PORT}`);
   });

@@ -20,6 +20,8 @@ interface ReferenceRow {
   date_debut_validite: string | null;
   date_fin_validite: string | null;
   historique: HistoriqueReference[];
+  texte_applicable: string | null;
+  document: Reference["document"] | null;
 }
 
 function fromRow(row: ReferenceRow): Reference {
@@ -30,11 +32,20 @@ function fromRow(row: ReferenceRow): Reference {
     date_debut_validite: row.date_debut_validite ?? "",
     date_fin_validite: row.date_fin_validite ?? "",
     historique: row.historique ?? [],
+    texte_applicable: row.texte_applicable ?? "",
+    document: row.document ?? undefined,
   };
 }
 
 function dateOrNull(value: string | undefined): string | null {
   return value && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+}
+
+function documentValide(document: Reference["document"] | null | undefined): boolean {
+  if (!document) return true;
+  return document.type === "application/pdf" &&
+    document.data.startsWith("data:application/pdf;base64,") &&
+    document.data.length <= 2_900_000;
 }
 
 router.get("/", requireAuth, async (req: AuthenticatedRequest, res: Response) => {
@@ -48,7 +59,7 @@ router.get("/", requireAuth, async (req: AuthenticatedRequest, res: Response) =>
     const { rows } = await tenantQuery<ReferenceRow>(
       tenantId,
       `SELECT id, code, categorie, label, titulaire, numero, date, actif,
-              date_debut_validite, date_fin_validite, historique
+              date_debut_validite, date_fin_validite, historique, texte_applicable, document
        FROM references_permanentes WHERE ${where.join(" AND ")} ORDER BY categorie, code`,
       values,
     );
@@ -65,6 +76,10 @@ router.post("/", requireAuth, requireRole("admin"), async (req: AuthenticatedReq
     res.status(400).json({ data: null, success: false, error: "Code, catégorie et label sont requis" });
     return;
   }
+  if (!documentValide(body.document)) {
+    res.status(400).json({ data: null, success: false, error: "Le document doit être un PDF de 2 Mo maximum" });
+    return;
+  }
   try {
     const ref: Reference = {
       id: body.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.id) ? body.id : randomUUID(),
@@ -78,16 +93,18 @@ router.post("/", requireAuth, requireRole("admin"), async (req: AuthenticatedReq
       date_debut_validite: body.date_debut_validite || new Date().toISOString().slice(0, 10),
       date_fin_validite: body.date_fin_validite || "",
       historique: [],
+      texte_applicable: body.texte_applicable?.trim() || "",
+      document: body.document,
     };
     await tenantQuery(
       req.tenantId!,
       `INSERT INTO references_permanentes
         (id, tenant_id, code, categorie, label, titulaire, numero, date, actif,
-         date_debut_validite, date_fin_validite, historique)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+         date_debut_validite, date_fin_validite, historique, texte_applicable, document)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
       [ref.id, req.tenantId, ref.code, ref.categorie, ref.label, ref.titulaire,
         ref.numero, dateOrNull(ref.date), ref.actif, dateOrNull(ref.date_debut_validite),
-        dateOrNull(ref.date_fin_validite), ref.historique],
+        dateOrNull(ref.date_fin_validite), ref.historique, ref.texte_applicable, ref.document ?? null],
     );
     res.status(201).json({ data: ref, success: true });
   } catch (error) {
@@ -97,19 +114,23 @@ router.post("/", requireAuth, requireRole("admin"), async (req: AuthenticatedReq
 });
 
 router.put("/:id", requireAuth, requireRole("admin"), async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as Partial<Reference>;
+  if (!documentValide(body.document)) {
+    res.status(400).json({ data: null, success: false, error: "Le document doit être un PDF de 2 Mo maximum" });
+    return;
+  }
   try {
     const tenantId = req.tenantId!;
     const updated = await withTenantTransaction(tenantId, async (client) => {
       const { rows } = await client.query<ReferenceRow>(
         `SELECT id, code, categorie, label, titulaire, numero, date, actif,
-                date_debut_validite, date_fin_validite, historique
+                date_debut_validite, date_fin_validite, historique, texte_applicable, document
          FROM references_permanentes WHERE tenant_id=$1 AND id=$2 FOR UPDATE`,
         [tenantId, req.params.id],
       );
       const row = rows[0];
       if (!row) return null;
       const existing = fromRow(row);
-      const body = req.body as Partial<Reference>;
       const titulaireChanged = body.titulaire !== undefined && body.titulaire !== existing.titulaire;
       const historique = titulaireChanged
         ? [...existing.historique, {
@@ -131,11 +152,13 @@ router.put("/:id", requireAuth, requireRole("admin"), async (req: AuthenticatedR
       await client.query(
         `UPDATE references_permanentes
          SET code=$1, categorie=$2, label=$3, titulaire=$4, numero=$5, date=$6,
-             actif=$7, date_debut_validite=$8, date_fin_validite=$9, historique=$10
-         WHERE tenant_id=$11 AND id=$12`,
+             actif=$7, date_debut_validite=$8, date_fin_validite=$9, historique=$10,
+             texte_applicable=$11, document=$12
+         WHERE tenant_id=$13 AND id=$14`,
         [next.code, next.categorie, next.label, next.titulaire, next.numero,
           dateOrNull(next.date), next.actif, dateOrNull(next.date_debut_validite),
-          dateOrNull(next.date_fin_validite), next.historique, tenantId, next.id],
+          dateOrNull(next.date_fin_validite), next.historique, next.texte_applicable ?? "",
+          next.document ?? null, tenantId, next.id],
       );
       return next;
     });
@@ -160,7 +183,7 @@ router.get("/export/csv", requireAuth, async (req: AuthenticatedRequest, res: Re
     const { rows } = await tenantQuery<ReferenceRow>(
       tenantId,
       `SELECT id, code, categorie, label, titulaire, numero, date, actif,
-              date_debut_validite, date_fin_validite, historique
+              date_debut_validite, date_fin_validite, historique, texte_applicable, document
        FROM references_permanentes WHERE ${where.join(" AND ")} ORDER BY categorie, code`,
       values,
     );

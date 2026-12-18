@@ -3,6 +3,15 @@
 Plateforme SaaS multi-tenant pour la gestion des arretes municipaux par les collectivites francaises.  
 Produit edite par **Ignis Nova**.
 
+## Accès aux communes (backend persistant)
+
+- L'opérateur plateforme se connecte sur `/platform/login`. Sur YunoHost, le compte initial se crée ou son mot de passe se renouvelle depuis le serveur avec `sudo bash /opt/actes360/ops/yunohost/create-platform-admin.sh` (le mot de passe est demandé dans le terminal, jamais affiché).
+- Depuis `/super-admin`, l'opérateur crée une commune et son premier compte administrateur. Un code de commune est généré; il sert d'identifiant de collectivité, pas de mot de passe. L'administrateur reçoit un lien valable 72 heures pour définir son mot de passe.
+- Dans Administration → Utilisateurs, l'administrateur peut inviter des administrateurs, rédacteurs ou lecteurs. Les invitations expirent après 72 heures et peuvent être révoquées. Il peut aussi suspendre un compte et déclencher sa réinitialisation de mot de passe.
+- Les utilisateurs peuvent demander un lien « Mot de passe oublié » ou changer leur mot de passe depuis « Mon compte ». Les mots de passe exigent 12 caractères; celui de l'opérateur plateforme en exige 16.
+- Les liens ont besoin de `PUBLIC_APP_URL`. L'installation YunoHost renseigne `https://actes360.ignis-nova.nohost.me`. Pour les courriels, configurer `MAIL_FROM` dans `/etc/actes360/actes360.env` et un relais local compatible avec `/usr/sbin/sendmail`, puis redémarrer `actes360.service`. Sans relais, l'application affiche un lien d'invitation à transmettre manuellement.
+- Les adresses de connexion sont uniques dans l'ensemble de l'instance; une même adresse ne peut pas encore être utilisée dans plusieurs communes.
+
 ## Fonctionnalites
 
 - **Landing page** publique avec code d'acces par collectivite

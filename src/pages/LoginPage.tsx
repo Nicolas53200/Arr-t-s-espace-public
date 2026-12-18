@@ -1,5 +1,6 @@
 import { useState, useMemo, type FormEvent } from "react";
 import { Navigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Building2, Mail, Lock } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
@@ -235,6 +236,12 @@ export default function LoginPage() {
             {chargement ? "Connexion..." : "Se connecter"}
           </button>
         </form>
+
+        {!ENV.USE_MOCK && (
+          <div style={{ textAlign: "center", marginTop: 14 }}>
+            <Link to="/mot-de-passe/oublie" style={{ fontSize: 12, color: "#1E3A5F" }}>Mot de passe oublié ?</Link>
+          </div>
+        )}
 
         {/* Lien retour */}
         <div

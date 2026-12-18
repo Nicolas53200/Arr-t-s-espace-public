@@ -86,6 +86,30 @@ export function requireRole(...roles: Role[]) {
   };
 }
 
+export function requirePlatformAdmin(
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction,
+): void {
+  if (!req.user || req.user.scope !== "platform") {
+    res.status(403).json({ data: null, success: false, error: "Accès réservé à l’administration de la plateforme." });
+    return;
+  }
+  void import("../db/pool.js").then(({ getPool }) => getPool().query(
+    "SELECT id FROM platform_admins WHERE id = $1 AND actif = true",
+    [req.user!.id],
+  )).then(({ rows }) => {
+    if (!rows.length) {
+      res.status(403).json({ data: null, success: false, error: "Compte opérateur désactivé." });
+      return;
+    }
+    next();
+  }).catch((error: unknown) => {
+    console.error("Erreur de vérification du compte opérateur :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible de vérifier les droits opérateur." });
+  });
+}
+
 /** Signe un JWT pour un utilisateur */
 export function signToken(user: AuthenticatedUser): string {
   return jwt.sign(
@@ -95,6 +119,7 @@ export function signToken(user: AuthenticatedUser): string {
       email: user.email,
       role: user.role,
       tenant_id: user.tenant_id,
+      ...(user.scope ? { scope: user.scope } : {}),
     },
     jwtSecret(),
     { expiresIn: "8h" }

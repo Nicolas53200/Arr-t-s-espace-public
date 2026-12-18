@@ -1,0 +1,153 @@
+import { Router } from "express";
+import type { Response } from "express";
+import { randomBytes } from "node:crypto";
+import bcrypt from "bcryptjs";
+import type { AuthenticatedRequest } from "../types.js";
+import { requirePlatformAdmin, signToken } from "../middleware/auth.js";
+import { getPool } from "../db/pool.js";
+import { creerJeton, courrielValide, empreinteJeton, lienApplication } from "../services/access-tokens.js";
+import { envoyerCourriel } from "../services/mailer.js";
+
+const router = Router();
+
+router.post("/auth/login", async (req: AuthenticatedRequest, res: Response) => {
+  const { email, password } = req.body as { email?: string; password?: string };
+  if (!email?.trim() || !password) {
+    res.status(400).json({ data: null, success: false, error: "Identifiant et mot de passe requis." });
+    return;
+  }
+  try {
+    const normalizedEmail = email.trim().toLowerCase();
+    const { rows } = await getPool().query<{ id: string; nom: string; email: string; password_hash: string }>(
+      "SELECT id, nom, email, password_hash FROM platform_admins WHERE lower(email) = $1 AND actif = true LIMIT 1",
+      [normalizedEmail],
+    );
+    const admin = rows[0];
+    if (!admin || !(await bcrypt.compare(password, admin.password_hash))) {
+      res.status(401).json({ data: null, success: false, error: "Identifiants incorrects." });
+      return;
+    }
+    await getPool().query("UPDATE platform_admins SET derniere_connexion = now() WHERE id = $1", [admin.id]);
+    const token = signToken({ id: admin.id, nom: admin.nom, email: admin.email, role: "admin", tenant_id: "", scope: "platform" });
+    res.json({ data: { token, user: { id: admin.id, nom: admin.nom, email: admin.email, scope: "platform" } }, success: true });
+  } catch (error) {
+    console.error("Erreur de connexion opérateur :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible de se connecter." });
+  }
+});
+
+router.get("/tenants", requirePlatformAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { rows } = await getPool().query(
+      `SELECT t.id, t.nom, t.code_postal, t.siren, t.code_acces, t.actif, t.created_at,
+              (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id) AS utilisateurs
+       FROM tenants t ORDER BY t.nom`,
+    );
+    res.json({ data: rows, success: true });
+  } catch (error) {
+    console.error("Erreur de lecture des communes :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible de charger les communes." });
+  }
+});
+
+router.post("/tenants", requirePlatformAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as { nom?: string; code_postal?: string; siren?: string; admin_nom?: string; admin_email?: string };
+  const nom = body.nom?.trim() ?? "";
+  const codePostal = body.code_postal?.trim() ?? "";
+  const siren = body.siren?.trim() ?? "";
+  const adminNom = body.admin_nom?.trim() ?? "";
+  const adminEmail = body.admin_email?.trim().toLowerCase() ?? "";
+  if (!nom || nom.length > 180 || !/^\d{5}$/.test(codePostal) || !/^\d{9}$/.test(siren) || !adminNom || adminNom.length > 160 || !courrielValide(adminEmail)) {
+    res.status(400).json({ data: null, success: false, error: "Nom, code postal, SIREN et coordonnées de l’administrateur sont requis." });
+    return;
+  }
+
+  const accessCode = `ACTES360-${randomBytes(4).toString("hex").toUpperCase()}`;
+  const rawToken = creerJeton();
+  let invitationUrl: string;
+  try { invitationUrl = lienApplication("/invitation", rawToken); }
+  catch (error) {
+    res.status(503).json({ data: null, success: false, error: error instanceof Error ? error.message : "URL publique non configurée." });
+    return;
+  }
+  const pool = getPool();
+  const client = await pool.connect();
+  let tenantId = "";
+  try {
+    await client.query("BEGIN");
+    const inserted = await client.query<{ id: string }>(
+      `INSERT INTO tenants (nom, code_postal, siren, code_acces, actif)
+       VALUES ($1, $2, $3, $4, true) RETURNING id`,
+      [nom, codePostal, siren, accessCode],
+    );
+    tenantId = inserted.rows[0]!.id;
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenantId]);
+    await client.query("SELECT set_config('app.login_email', $1, true)", [adminEmail]);
+    const existing = await client.query<{ id: string }>("SELECT id FROM users WHERE lower(email) = $1 LIMIT 1", [adminEmail]);
+    if (existing.rows.length) {
+      await client.query("ROLLBACK");
+      res.status(409).json({ data: null, success: false, error: "Cette adresse courriel possède déjà un compte. Utilise une adresse différente pour cette commune." });
+      return;
+    }
+    await client.query(
+      `INSERT INTO user_invitations (tenant_id, email, nom, role, token_hash, expires_at, invited_by)
+       VALUES ($1, $2, $3, 'admin', $4, now() + interval '72 hours', $5)`,
+      [tenantId, adminEmail, adminNom, empreinteJeton(rawToken), req.user!.id],
+    );
+    await client.query(
+      `INSERT INTO audit_log (tenant_id, user_id, action, entity_type, details)
+       VALUES ($1, NULL, 'creation_commune', 'tenant', $2)`,
+      [tenantId, { created_by_platform_admin: req.user!.id, admin_email: adminEmail }],
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    const pgError = error as { code?: string };
+    if (pgError.code === "23505") {
+      res.status(409).json({ data: null, success: false, error: "Le SIREN ou le code d’accès existe déjà." });
+      return;
+    }
+    console.error("Erreur de création de commune :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible de créer la commune." });
+    return;
+  } finally {
+    client.release();
+  }
+
+  let emailQueued = false;
+  try {
+    await envoyerCourriel({
+      to: adminEmail,
+      subject: `Accès Actes360 — ${nom}`,
+      text: `Bonjour ${adminNom},\n\nLa commune ${nom} est prête sur Actes360. Choisissez votre mot de passe via ce lien, valable 72 heures :\n${invitationUrl}\n\nCode de commune : ${accessCode}\n\nCe code permet de repérer la collectivité ; il ne remplace pas votre mot de passe.`,
+    });
+    emailQueued = true;
+  } catch (error) {
+    console.warn("Commune créée, mais relais mail indisponible :", error instanceof Error ? error.message : "erreur inconnue");
+  }
+  res.status(201).json({ data: { id: tenantId, nom, code_postal: codePostal, siren, code_acces: accessCode, admin_email: adminEmail, invitation_url: invitationUrl, email_queued: emailQueued }, success: true });
+});
+
+router.patch("/tenants/:id/status", requirePlatformAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const actif = (req.body as { actif?: unknown }).actif;
+  if (typeof actif !== "boolean") {
+    res.status(400).json({ data: null, success: false, error: "Le statut actif doit être un booléen." });
+    return;
+  }
+  try {
+    const { rows } = await getPool().query(
+      "UPDATE tenants SET actif = $1 WHERE id = $2 RETURNING id, nom, code_postal, siren, code_acces, actif",
+      [actif, req.params.id],
+    );
+    if (!rows[0]) {
+      res.status(404).json({ data: null, success: false, error: "Commune introuvable." });
+      return;
+    }
+    res.json({ data: rows[0], success: true });
+  } catch (error) {
+    console.error("Erreur de changement de statut de commune :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible de modifier la commune." });
+  }
+});
+
+export default router;

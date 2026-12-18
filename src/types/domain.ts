@@ -69,6 +69,15 @@ export interface Troncon {
   label?: string;
 }
 
+export type TypeAnnotationCarte = "sens_course" | "passage_secours" | "traversee_autorisee" | "point_rassemblement" | "point_libre";
+
+export interface AnnotationCarte {
+  id: string;
+  type: TypeAnnotationCarte;
+  label: string;
+  coordonnees: [number, number][];
+}
+
 export interface Phase {
   id: number;
   label: string;
@@ -97,6 +106,14 @@ export interface ArticlePersonnalise {
   id: string;
   titre: string;
   contenu: string;
+}
+
+export interface ReferenceLocaleSnapshot {
+  id: string;
+  label: string;
+  numero: string;
+  date: string;
+  texte_applicable?: string;
 }
 
 export interface Arrete {
@@ -140,6 +157,12 @@ export interface Arrete {
   signature?: string;
   /** Pièces jointes */
   pieces_jointes?: PieceJointe[];
+  /** Références municipales validées pour cet arrêté */
+  references_locales_ids?: string[];
+  /** Copie figée des références choisies à la validation de cette version. */
+  references_locales_snapshot?: ReferenceLocaleSnapshot[];
+  /** Parcours fléchés, points de secours, traversées autorisées et annotations libres du plan. */
+  annotations_carte?: AnnotationCarte[];
 }
 
 /** Modèle d'arrêté réutilisable */
@@ -220,6 +243,10 @@ export interface Reference {
   date_debut_validite: string;
   date_fin_validite: string;
   historique: HistoriqueReference[];
+  /** Extrait ou clause locale utile, saisi et tenu à jour par la commune. */
+  texte_applicable?: string;
+  /** Copie du texte source municipal pour consultation. */
+  document?: PieceJointe | null;
 }
 
 export interface CategorieRef {

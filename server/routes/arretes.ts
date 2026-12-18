@@ -132,12 +132,23 @@ router.get("/:id/pdf", requireAuth, async (req: AuthenticatedRequest, res: Respo
       res.status(404).json({ data: null, success: false, error: "Collectivité non trouvée" });
       return;
     }
-    const refs = await tenantQuery<{ label: string; numero: string | null; date: string | null }>(
-      req.tenantId!,
-      "SELECT label, numero, date FROM references_permanentes WHERE tenant_id = $1 AND actif = true ORDER BY categorie, code",
-      [req.tenantId],
-    );
-    const tenant = { ...tenantRow.configuration, nom: tenantRow.nom, code_postal: tenantRow.code_postal, adresse: tenantRow.adresse };
+    const idsReferencesLocales = arrete.references_locales_ids ?? [];
+    const refs = arrete.references_locales_snapshot
+      ? { rows: arrete.references_locales_snapshot }
+      : idsReferencesLocales.length > 0
+      ? await tenantQuery<{ label: string; numero: string | null; date: string | null; texte_applicable: string | null }>(
+          req.tenantId!,
+          "SELECT label, numero, date, texte_applicable FROM references_permanentes WHERE tenant_id = $1 AND actif = true AND id = ANY($2::uuid[]) ORDER BY categorie, code",
+          [req.tenantId, idsReferencesLocales],
+        )
+      : { rows: [] as { label: string; numero: string | null; date: string | null; texte_applicable: string | null }[] };
+    const tenant = {
+      ...tenantRow.configuration,
+      nom: tenantRow.nom,
+      code_postal: tenantRow.code_postal,
+      adresse: tenantRow.adresse,
+      logo: typeof tenantRow.configuration.logo === "string" ? tenantRow.configuration.logo : undefined,
+    };
     const pdfStream = genererPdfArrete(
       {
         numero: arrete.numero,
@@ -147,7 +158,9 @@ router.get("/:id/pdf", requireAuth, async (req: AuthenticatedRequest, res: Respo
         date_debut: arrete.date_debut,
         date_fin: arrete.date_fin,
         voies: arrete.voies,
-        troncons: arrete.troncons.map((t) => ({ voie_id: t.voie_id, impact: t.impact })),
+        troncons: arrete.troncons.map((t) => ({ voie_id: t.voie_id, impact: t.impact, label: t.label, coordonnees: t.coordonnees, geometrie_type: t.geometrie_type })),
+        annotations_carte: arrete.annotations_carte,
+        donnees_formulaire: arrete.donnees_formulaire,
         cree_par: arrete.cree_par,
         statut: arrete.statut,
       },

@@ -1,5 +1,5 @@
-import { useState, useRef } from "react";
-import { Users, Settings, Puzzle, Plus, X, Check, ToggleLeft, ToggleRight, Map, FileText, Bell, GitBranch, Download, Upload, Trash2, Image } from "lucide-react";
+import { useState, useRef, useEffect } from "react";
+import { Users, Settings, Puzzle, Plus, X, Check, ToggleLeft, ToggleRight, Map, FileText, Bell, GitBranch, Download, Upload, Trash2, Image, KeyRound, Copy } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTenant } from "@/contexts/TenantContext";
 import { useToast } from "@/contexts/ToastContext";
@@ -9,6 +9,8 @@ import Modal from "@/components/common/Modal";
 import type { Utilisateur, ConfigTenant } from "@/types";
 import type { Role } from "@/types";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
+import { ENV } from "@/config/env";
+import { AdminService, type InvitationRecord } from "@/services/admin.service";
 
 type OngletAdmin = "utilisateurs" | "configuration" | "modules";
 
@@ -68,11 +70,65 @@ export default function AdminPage() {
         date_creation: new Date().toISOString().slice(0, 10),
       }));
   });
+  const [invitations, setInvitations] = useState<InvitationRecord[]>([]);
+  const [loadingUsers, setLoadingUsers] = useState(!ENV.USE_MOCK);
+  const [latestInvite, setLatestInvite] = useState<{ url: string; email: string; queued: boolean } | null>(null);
+  const [resetLink, setResetLink] = useState<{ url: string; email: string; queued: boolean } | null>(null);
   const { updateTenant } = useTenant();
   const toast = useToast();
   const [config, setConfig] = useState<ConfigTenant>(() => configInitiale(tenant));
   const [modalAjout, setModalAjout] = useState(false);
   const isMobile = useMediaQuery("(max-width: 768px)");
+
+  async function loadUsers() {
+    if (ENV.USE_MOCK) return;
+    setLoadingUsers(true);
+    try {
+      const [usersResponse, invitesResponse] = await Promise.all([AdminService.users(), AdminService.invitations()]);
+      setUtilisateurs(usersResponse.data.map((u) => ({
+        id: u.id, nom: u.nom, email: u.email, role: u.role, actif: u.actif,
+        derniere_connexion: u.derniere_connexion ?? undefined, date_creation: u.date_creation,
+      })));
+      setInvitations(invitesResponse.data);
+    } catch (error) {
+      toast.warning(error instanceof Error ? error.message : "Impossible de charger les comptes.");
+    } finally { setLoadingUsers(false); }
+  }
+  useEffect(() => { void loadUsers(); }, []);
+
+  async function updateUser(id: string, updates: { role?: Role; actif?: boolean }) {
+    if (ENV.USE_MOCK) {
+      setUtilisateurs((prev) => prev.map((u) => (u.id === id ? { ...u, ...updates } : u)));
+      return;
+    }
+    try {
+      const result = await AdminService.updateUser(id, updates);
+      setUtilisateurs((prev) => prev.map((u) => u.id === id ? { ...u, role: result.data.role, actif: result.data.actif } : u));
+    } catch (error) { toast.warning(error instanceof Error ? error.message : "Modification impossible."); }
+  }
+
+  async function inviteUser(user: Utilisateur) {
+    if (ENV.USE_MOCK) { setUtilisateurs((prev) => [...prev, user]); return; }
+    try {
+      const result = await AdminService.invite({ nom: user.nom, email: user.email, role: user.role });
+      setLatestInvite({ url: result.data.invitation_url, email: user.email, queued: result.data.email_queued });
+      toast.success(result.data.email_queued ? "Invitation envoyée." : "Invitation créée. Copiez le lien à transmettre.");
+      await loadUsers();
+    } catch (error) { toast.warning(error instanceof Error ? error.message : "Invitation impossible."); throw error; }
+  }
+
+  async function revokeInvitation(id: string) {
+    try { await AdminService.revokeInvitation(id); setInvitations((prev) => prev.filter((i) => i.id !== id)); }
+    catch (error) { toast.warning(error instanceof Error ? error.message : "Révocation impossible."); }
+  }
+
+  async function resetUserPassword(id: string) {
+    try {
+      const response = await AdminService.resetUserPassword(id);
+      const email = utilisateurs.find((u) => u.id === id)?.email ?? "l’utilisateur";
+      setResetLink({ url: response.data.reset_url, email, queued: response.data.email_queued });
+    } catch (error) { toast.warning(error instanceof Error ? error.message : "Réinitialisation impossible."); }
+  }
 
   if (!can("admin:manage")) {
     return (
@@ -95,6 +151,7 @@ export default function AdminPage() {
       <div style={{ marginBottom: 18 }}>
         <h2 className="fd" style={{ fontSize: 22, margin: "0 0 2px" }}>Administration</h2>
         <p style={{ color: "#6B6A60", fontSize: 13, margin: 0 }}>Gestion des utilisateurs, configuration et modules.</p>
+        <a href="/mon-compte/mot-de-passe" style={{ display: "inline-block", marginTop: 7, fontSize: 12, color: "#1E3A5F" }}>Modifier mon mot de passe</a>
       </div>
 
       {/* Tabs */}
@@ -124,6 +181,11 @@ export default function AdminPage() {
         <UtilisateursTab
           utilisateurs={utilisateurs}
           setUtilisateurs={setUtilisateurs}
+          updateUser={updateUser}
+          invitations={invitations}
+          onRevokeInvitation={revokeInvitation}
+          onResetPassword={resetUserPassword}
+          loading={loadingUsers}
           onAjouter={() => setModalAjout(true)}
         />
       )}
@@ -139,11 +201,33 @@ export default function AdminPage() {
       {modalAjout && (
         <ModalAjoutUtilisateur
           onCancel={() => setModalAjout(false)}
-          onSave={(u) => {
-            setUtilisateurs((prev) => [...prev, u]);
+          onSave={async (u) => {
+            await inviteUser(u);
             setModalAjout(false);
           }}
         />
+      )}
+      {latestInvite && !ENV.USE_MOCK && (
+        <div style={{ position: "fixed", inset: 0, background: "#0008", display: "grid", placeItems: "center", zIndex: 1100, padding: 16 }} onClick={() => setLatestInvite(null)}>
+          <div style={{ background: "white", borderRadius: 10, padding: 22, maxWidth: 520, width: "100%" }} onClick={(e) => e.stopPropagation()}>
+            <h3 className="fd" style={{ marginTop: 0 }}>Invitation prête</h3>
+            <p style={{ fontSize: 13, color: "#6B6A60" }}>{latestInvite.queued ? `Courriel remis au relais pour ${latestInvite.email}.` : `Courriel non envoyé. Transmets ce lien à ${latestInvite.email} :`}</p>
+            <p style={{ overflowWrap: "anywhere", background: "#F8F7F2", padding: 10, fontSize: 12 }}>{latestInvite.url}</p>
+            <button className="btn-secondary" onClick={() => void navigator.clipboard.writeText(latestInvite.url)}><Copy size={13} />Copier le lien</button>
+            <button className="btn-primary" onClick={() => setLatestInvite(null)} style={{ float: "right" }}>Terminer</button>
+          </div>
+        </div>
+      )}
+      {resetLink && !ENV.USE_MOCK && (
+        <div style={{ position: "fixed", inset: 0, background: "#0008", display: "grid", placeItems: "center", zIndex: 1100, padding: 16 }} onClick={() => setResetLink(null)}>
+          <div style={{ background: "white", borderRadius: 10, padding: 22, maxWidth: 520, width: "100%" }} onClick={(e) => e.stopPropagation()}>
+            <h3 className="fd" style={{ marginTop: 0 }}>Réinitialisation du mot de passe</h3>
+            <p style={{ fontSize: 13, color: "#6B6A60" }}>{resetLink.queued ? `Courriel remis au relais pour ${resetLink.email}.` : `Courriel non envoyé. Transmets ce lien à ${resetLink.email} :`}</p>
+            <p style={{ overflowWrap: "anywhere", background: "#F8F7F2", padding: 10, fontSize: 12 }}>{resetLink.url}</p>
+            <button className="btn-secondary" onClick={() => void navigator.clipboard.writeText(resetLink.url)}><Copy size={13} />Copier le lien</button>
+            <button className="btn-primary" onClick={() => setResetLink(null)} style={{ float: "right" }}>Terminer</button>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -152,23 +236,23 @@ export default function AdminPage() {
 function UtilisateursTab({
   utilisateurs,
   setUtilisateurs,
+  updateUser,
+  invitations,
+  onRevokeInvitation,
+  onResetPassword,
+  loading,
   onAjouter,
 }: {
   utilisateurs: Utilisateur[];
   setUtilisateurs: React.Dispatch<React.SetStateAction<Utilisateur[]>>;
+  updateUser: (id: string, updates: { role?: Role; actif?: boolean }) => void;
+  invitations: InvitationRecord[];
+  onRevokeInvitation: (id: string) => void;
+  onResetPassword: (id: string) => void;
+  loading: boolean;
   onAjouter: () => void;
 }) {
-  function toggleActif(id: string) {
-    setUtilisateurs((prev) =>
-      prev.map((u) => (u.id === id ? { ...u, actif: !u.actif } : u))
-    );
-  }
-
-  function changeRole(id: string, role: Role) {
-    setUtilisateurs((prev) =>
-      prev.map((u) => (u.id === id ? { ...u, role } : u))
-    );
-  }
+  void setUtilisateurs;
 
   const ROLE_BADGES: Record<Role, { bg: string; color: string; label: string }> = {
     admin: { bg: "#FEE2E2", color: "#DC2626", label: "Admin" },
@@ -179,14 +263,14 @@ function UtilisateursTab({
   return (
     <div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-        <p style={{ fontSize: 13, color: "#6B6A60", margin: 0 }}>{utilisateurs.length} utilisateur{utilisateurs.length > 1 ? "s" : ""}</p>
+        <p style={{ fontSize: 13, color: "#6B6A60", margin: 0 }}>{loading ? "Chargement des comptes…" : `${utilisateurs.length} utilisateur${utilisateurs.length > 1 ? "s" : ""}`}</p>
         <button className="btn-primary" onClick={onAjouter} style={{ fontSize: 12 }}><Plus size={13} />Ajouter</button>
       </div>
 
       <div style={{ border: "1px solid #E4E1D6", borderRadius: 8, overflow: "hidden", overflowX: "auto", WebkitOverflowScrolling: "touch" as const }}>
         {/* Header */}
         <div style={{
-          display: "grid", gridTemplateColumns: "1fr 1fr 120px 80px 140px", minWidth: 600,
+          display: "grid", gridTemplateColumns: "1fr 1fr 120px 80px 130px 110px", minWidth: 710,
           padding: "10px 14px", background: "#F9F8F5", fontSize: 11, fontWeight: 600, color: "#6B6A60",
           borderBottom: "1px solid #E4E1D6",
         }}>
@@ -195,6 +279,7 @@ function UtilisateursTab({
           <span>Role</span>
           <span>Statut</span>
           <span>Derniere connexion</span>
+          <span>Actions</span>
         </div>
 
         {/* Rows */}
@@ -204,7 +289,7 @@ function UtilisateursTab({
             <div
               key={u.id}
               style={{
-                display: "grid", gridTemplateColumns: "1fr 1fr 120px 80px 140px", minWidth: 600,
+                display: "grid", gridTemplateColumns: "1fr 1fr 120px 80px 130px 110px", minWidth: 710,
                 padding: "10px 14px", borderBottom: "1px solid #F0EDE4",
                 alignItems: "center", fontSize: 13,
               }}
@@ -214,7 +299,7 @@ function UtilisateursTab({
               <span>
                 <select
                   value={u.role}
-                  onChange={(e) => changeRole(u.id, e.target.value as Role)}
+                  onChange={(e) => updateUser(u.id, { role: e.target.value as Role })}
                   style={{
                     background: badge.bg, color: badge.color, border: "none",
                     borderRadius: 12, padding: "3px 8px", fontSize: 10, fontWeight: 600,
@@ -228,7 +313,7 @@ function UtilisateursTab({
               </span>
               <span>
                 <button
-                  onClick={() => toggleActif(u.id)}
+                  onClick={() => updateUser(u.id, { actif: !u.actif })}
                   style={{
                     background: "none", border: "none", cursor: "pointer",
                     display: "flex", alignItems: "center", gap: 4, padding: 0,
@@ -242,10 +327,15 @@ function UtilisateursTab({
               <span style={{ fontSize: 11, color: "#A6A399", fontFamily: "'IBM Plex Mono',monospace" }}>
                 {u.derniere_connexion ? fmtDate(u.derniere_connexion) : "Jamais"}
               </span>
+              {!ENV.USE_MOCK && <button className="btn-secondary" title="Préparer un lien de réinitialisation" onClick={() => onResetPassword(u.id)} style={{ fontSize: 10, padding: "4px 6px" }}><KeyRound size={12} />Réinitialiser</button>}
             </div>
           );
         })}
       </div>
+      {!ENV.USE_MOCK && invitations.length > 0 && <section style={{ marginTop: 18, border: "1px solid #E4E1D6", borderRadius: 8, padding: 14 }}>
+        <strong style={{ fontSize: 13 }}>Invitations en attente ({invitations.length})</strong>
+        {invitations.map((invite) => <div key={invite.id} style={{ display: "flex", justifyContent: "space-between", gap: 10, alignItems: "center", borderTop: "1px solid #F0EDE4", padding: "9px 0", fontSize: 12 }}><span>{invite.nom} · {invite.email} · {invite.role} · expire {fmtDate(invite.expires_at)}</span><button className="btn-secondary" onClick={() => onRevokeInvitation(invite.id)} style={{ fontSize: 10 }}>Révoquer</button></div>)}
+      </section>}
     </div>
   );
 }
@@ -574,24 +664,29 @@ function ModalAjoutUtilisateur({
   onSave,
 }: {
   onCancel: () => void;
-  onSave: (u: Utilisateur) => void;
+  onSave: (u: Utilisateur) => Promise<void> | void;
 }) {
   const [form, setForm] = useState({
     nom: "",
     email: "",
     role: "lecteur" as Role,
   });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
 
-  function handleSave() {
+  async function handleSave() {
     if (!form.nom || !form.email) return;
-    onSave({
+    setBusy(true); setError("");
+    try { await onSave({
       id: `u${Date.now()}`,
       nom: form.nom,
       email: form.email,
       role: form.role,
       actif: true,
       date_creation: new Date().toISOString().slice(0, 10),
-    });
+    }); } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "L’invitation n’a pas pu être créée.");
+    } finally { setBusy(false); }
   }
 
   return (
@@ -599,7 +694,7 @@ function ModalAjoutUtilisateur({
       <div style={{ background: "#FFFFFF", borderRadius: 11, padding: 24, width: "100%", maxWidth: 420, boxShadow: "0 20px 60px #0000002A" }}>
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
           <h3 className="fd" style={{ fontSize: 16, margin: 0 }}>Nouvel utilisateur</h3>
-          <button onClick={onCancel} style={{ background: "none", border: "none", cursor: "pointer", color: "#6B6A60" }}><X size={16} /></button>
+          <button onClick={onCancel} disabled={busy} style={{ background: "none", border: "none", cursor: "pointer", color: "#6B6A60" }}><X size={16} /></button>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
           <div>
@@ -619,9 +714,10 @@ function ModalAjoutUtilisateur({
             </select>
           </div>
         </div>
+        {error && <p role="alert" style={{ color: "#B42318", fontSize: 12, margin: "10px 0 0" }}>{error}</p>}
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 7, marginTop: 16 }}>
-          <button className="btn-secondary" onClick={onCancel} style={{ fontSize: 12 }}>Annuler</button>
-          <button className="btn-primary" onClick={handleSave} style={{ fontSize: 12 }}><Check size={12} />Ajouter</button>
+          <button className="btn-secondary" onClick={onCancel} style={{ fontSize: 12 }} disabled={busy}>Annuler</button>
+          <button className="btn-primary" onClick={() => void handleSave()} style={{ fontSize: 12 }} disabled={busy}>{busy ? "Envoi…" : <><Check size={12} />Inviter</>}</button>
         </div>
       </div>
     </Modal>

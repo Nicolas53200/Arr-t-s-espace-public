@@ -39,4 +39,16 @@ export const AuthService = {
   profil(): Promise<ApiResponse<User>> {
     return apiClient.get<ApiResponse<User>>("/auth/me");
   },
+  accepterInvitation(token: string, password: string): Promise<ApiResponse<{ id: string; email: string }>> {
+    return apiClient.post<ApiResponse<{ id: string; email: string }>>("/auth/accept-invitation", { token, password });
+  },
+  demanderReinitialisation(email: string): Promise<ApiResponse<{ message: string }>> {
+    return apiClient.post<ApiResponse<{ message: string }>>("/auth/forgot-password", { email });
+  },
+  reinitialiserMotDePasse(token: string, password: string): Promise<ApiResponse<null>> {
+    return apiClient.post<ApiResponse<null>>("/auth/reset-password", { token, password });
+  },
+  changerMotDePasse(currentPassword: string, newPassword: string): Promise<ApiResponse<null>> {
+    return apiClient.post<ApiResponse<null>>("/auth/change-password", { currentPassword, newPassword });
+  },
 };

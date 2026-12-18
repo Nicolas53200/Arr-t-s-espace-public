@@ -68,3 +68,23 @@ export async function createBootstrapAccountIfConfigured(): Promise<void> {
     client.release();
   }
 }
+
+/** Crée l'opérateur plateforme une seule fois lorsqu'il est explicitement configuré côté serveur. */
+export async function createBootstrapPlatformAdminIfConfigured(): Promise<void> {
+  const name = process.env.BOOTSTRAP_PLATFORM_ADMIN_NAME?.trim();
+  const email = process.env.BOOTSTRAP_PLATFORM_ADMIN_EMAIL?.trim().toLowerCase();
+  const password = process.env.BOOTSTRAP_PLATFORM_ADMIN_PASSWORD;
+  if (!name && !email && !password) return;
+  if (!name || !email || !password) {
+    throw new Error("Configuration opérateur incomplète : nom, email et mot de passe doivent être renseignés ensemble.");
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || password.length < 16) {
+    throw new Error("Compte opérateur invalide : email valide et mot de passe d'au moins 16 caractères requis.");
+  }
+  const passwordHash = await bcrypt.hash(password, 12);
+  await getPool().query(
+    `INSERT INTO platform_admins (nom, email, password_hash)
+     VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING`,
+    [name, email, passwordHash],
+  );
+}

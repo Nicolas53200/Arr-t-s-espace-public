@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
-import { Building2, Home, CheckCircle2, Map, History, BookOpen, ClipboardCheck, BarChart3, ScrollText, Settings, Menu, X, LogOut, HelpCircle, Compass } from "lucide-react";
+import { Building2, Home, CheckCircle2, Map, History, BookOpen, ClipboardCheck, BarChart3, ScrollText, Settings, Menu, X, LogOut, HelpCircle, Compass, KeyRound } from "lucide-react";
 import { useTenant } from "@/contexts/TenantContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useArretes } from "@/contexts/ArretesContext";
@@ -141,6 +141,9 @@ export default function Header() {
                 <p style={{ margin: 0 }}>{user?.nom ?? ""}</p>
                 <p style={{ margin: 0, fontSize: 10 }}>{AUJOURD_HUI.toLocaleDateString("fr-FR")}</p>
               </div>
+              <button onClick={() => navigate("/mon-compte/mot-de-passe")} title="Modifier mon mot de passe" aria-label="Modifier mon mot de passe" style={{ display: "flex", alignItems: "center", justifyContent: "center", width: 30, height: 30, background: "none", border: "1px solid #E4E1D6", borderRadius: 6, cursor: "pointer", color: "#6B6A60", padding: 0, flexShrink: 0 }}>
+                <KeyRound size={14} />
+              </button>
               <button
                 onClick={logout}
                 title="Deconnexion"
@@ -227,6 +230,9 @@ export default function Header() {
           <div style={{ padding: "14px 24px", borderTop: "1px solid #E4E1D6", background: "#F9F8F5" }}>
             <p style={{ margin: "0 0 2px", fontSize: 12, fontWeight: 500, color: "#1C1F1B" }}>{user?.nom ?? ""}</p>
             <p style={{ margin: "0 0 10px", fontSize: 11, color: "#6B6A60", fontFamily: "'IBM Plex Mono',monospace" }}>{AUJOURD_HUI.toLocaleDateString("fr-FR")}</p>
+            <button onClick={() => navigate("/mon-compte/mot-de-passe")} style={{ display: "flex", alignItems: "center", gap: 8, padding: "8px 14px", fontSize: 12, fontWeight: 500, fontFamily: "'IBM Plex Sans',sans-serif", background: "none", border: "1px solid #E4E1D6", borderRadius: 6, cursor: "pointer", color: "#1E3A5F", width: "100%", marginBottom: 8 }}>
+              <KeyRound size={14} />Modifier mon mot de passe
+            </button>
             <button
               onClick={logout}
               style={{

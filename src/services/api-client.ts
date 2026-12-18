@@ -45,6 +45,7 @@ export class ServerError extends ApiError {
 
 const STORAGE_TOKEN_KEY = "auth_token";
 const STORAGE_TENANT_KEY = "tenant_id";
+const PLATFORM_TOKEN_KEY = "platform_token";
 
 function getStoredToken(): string | null {
   return localStorage.getItem(STORAGE_TOKEN_KEY);
@@ -65,6 +66,14 @@ export function setTenantId(id: string): void {
 export function clearAuth(): void {
   localStorage.removeItem(STORAGE_TOKEN_KEY);
   localStorage.removeItem(STORAGE_TENANT_KEY);
+}
+
+export function setPlatformToken(token: string): void {
+  localStorage.setItem(PLATFORM_TOKEN_KEY, token);
+}
+
+export function clearPlatformAuth(): void {
+  localStorage.removeItem(PLATFORM_TOKEN_KEY);
 }
 
 // ---------------------------------------------------------------------------
@@ -90,15 +99,16 @@ function buildUrl(path: string, params?: Record<string, string | undefined>): st
   return url.toString();
 }
 
-function buildHeaders(): Record<string, string> {
+function buildHeaders(path: string): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
   };
-  const token = getStoredToken();
+  const isPlatform = path.startsWith("/platform/");
+  const token = isPlatform ? localStorage.getItem(PLATFORM_TOKEN_KEY) : getStoredToken();
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
-  const tenantId = getStoredTenantId();
+  const tenantId = isPlatform ? null : getStoredTenantId();
   if (tenantId) {
     headers["X-Tenant-ID"] = tenantId;
   }
@@ -112,30 +122,36 @@ async function handleResponse<T>(
   if (response.status === 401) {
     const body = await response.json().catch(() => null) as { error?: string } | null;
     if (options.redirectOnUnauthorized !== false) {
-      clearAuth();
-      if (window.location.pathname !== "/login") {
-        window.location.href = "/login";
+      if (window.location.pathname.startsWith("/super-admin") || window.location.pathname === "/platform/login") {
+        clearPlatformAuth();
+        if (window.location.pathname !== "/platform/login") window.location.href = "/platform/login";
+      } else {
+        clearAuth();
+        if (window.location.pathname !== "/login") window.location.href = "/login";
       }
     }
     throw new ApiError(body?.error || "Non authentifié", 401, body);
   }
 
   if (response.status === 403) {
-    throw new ForbiddenError();
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new ForbiddenError(body?.error || "Accès interdit");
   }
 
   if (response.status === 404) {
-    throw new NotFoundError();
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new NotFoundError(body?.error || "Ressource non trouvée");
   }
 
   if (response.status >= 500) {
-    throw new ServerError();
+    const body = await response.json().catch(() => null) as { error?: string } | null;
+    throw new ServerError(body?.error || "Erreur interne du serveur");
   }
 
   if (!response.ok) {
-    const body = await response.json().catch(() => null);
+    const body = await response.json().catch(() => null) as { error?: string } | null;
     throw new ApiError(
-      `HTTP ${response.status}: ${response.statusText}`,
+      body?.error || `HTTP ${response.status}: ${response.statusText}`,
       response.status,
       body,
     );
@@ -153,7 +169,7 @@ async function request<T>(
   const url = buildUrl(path, options?.params);
   const init: RequestInit = {
     method,
-    headers: buildHeaders(),
+    headers: buildHeaders(path),
     signal: options?.signal,
   };
   if (body !== undefined) {
@@ -163,7 +179,7 @@ async function request<T>(
   return handleResponse<T>(response, {
     // A bad password is a normal login response; it should be shown on the
     // login screen rather than triggering a navigation back to that screen.
-    redirectOnUnauthorized: path !== "/auth/login",
+    redirectOnUnauthorized: path !== "/auth/login" && path !== "/platform/auth/login",
   });
 }
 
@@ -193,7 +209,7 @@ export const apiClient = {
     const url = buildUrl(path, options?.params);
     const response = await fetch(url, {
       method: "GET",
-      headers: buildHeaders(),
+      headers: buildHeaders(path),
       signal: options?.signal,
     });
 

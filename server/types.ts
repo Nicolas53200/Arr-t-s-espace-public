@@ -11,6 +11,7 @@ export interface AuthenticatedUser {
   email: string;
   role: Role;
   tenant_id: string;
+  scope?: "tenant" | "platform";
 }
 
 export interface AuthenticatedRequest extends Request {
