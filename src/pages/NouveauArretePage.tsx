@@ -57,7 +57,7 @@ const REGLES_TITRE: RegleValidation[] = [
 export default function NouveauArretePage() {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
-  const { arretes, dispatch } = useArretes();
+  const { arretes, dispatch, persister } = useArretes();
   const { references } = useReferences();
   const { tenant } = useTenant();
   const toast = useToast();
@@ -501,7 +501,7 @@ export default function NouveauArretePage() {
     setPhases((prev) => prev.map((ph, idx) => idx === i ? { ...ph, [f]: v } : ph));
   }
 
-  function enregistrerBrouillon() {
+  async function enregistrerBrouillon() {
     const num = genNum(typeArrete!.suffixe, nextIdx);
     const tv = [...new Set(phases.flatMap((ph) => ph.troncons.map((t) => t.label || VOIES.find((v) => v.id === t.voie_id)?.nom || t.voie_id)))];
     const tronconsFlatMap = phases.flatMap((ph) => ph.troncons);
@@ -521,12 +521,14 @@ export default function NouveauArretePage() {
     const nomAuteur = user?.nom ?? "Agent";
 
     if (arreteExistant) {
-      dispatch({ type: "UPDATE", id: arreteExistant.id, updates: { titre: titreArrete || arreteExistant.titre, statut: "brouillon", voies: tv, troncons: tronconsFlatMap, commune: communeChoisie?.nom ?? "", commune_id: communeId, recurrence, signature, pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined, ...donneesJuridiques } });
+      const saved = await persister({ type: "UPDATE", id: arreteExistant.id, updates: { titre: titreArrete || arreteExistant.titre, statut: "brouillon", voies: tv, troncons: tronconsFlatMap, commune: communeChoisie?.nom ?? "", commune_id: communeId, recurrence, signature, pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined, ...donneesJuridiques } });
+      if (!saved) { toast.warning("Le brouillon n’a pas pu être enregistré. Vérifiez la connexion puis réessayez."); return; }
       logAction("modification", "arrete", arreteExistant.id, `Sauvegarde brouillon — ${arreteExistant.numero}`, { statut: "brouillon" });
     } else {
       const arreteId = `a${Date.now()}`;
       const nouvel: Arrete = { id: arreteId, numero: num, type_code: typeArrete!.code, type_label: typeArrete!.label, titre: titreArrete || typeArrete!.label, statut: "brouillon", cree_par: nomAuteur, date_creation: AUJOURD_HUI.toISOString().split("T")[0]!, date_debut: phases[0]?.date_debut || "", date_fin: phases[phases.length - 1]?.date_fin || "", commune: communeChoisie?.nom ?? "", commune_id: communeId, voies: tv, troncons: tronconsFlatMap, versions: [], arrete_abrogation: null, recurrence, signature, pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined, ...donneesJuridiques };
-      dispatch({ type: "ADD", arrete: nouvel });
+      const saved = await persister({ type: "ADD", arrete: nouvel });
+      if (!saved) { toast.warning("Le brouillon n’a pas pu être enregistré. Vérifiez la connexion puis réessayez."); return; }
       logAction("creation", "arrete", arreteId, `Brouillon créé — ${num} — ${titreArrete || typeArrete!.label}`, { statut: "brouillon" });
     }
     setSauvegarde(true);
