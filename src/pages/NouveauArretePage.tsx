@@ -120,7 +120,14 @@ export default function NouveauArretePage() {
     return [];
   });
   const isMobile = useMediaQuery("(max-width: 768px)");
-  const nextIdx = useMemo(() => arretes.length + 150, [arretes.length]);
+  const nextIdx = useMemo(() => {
+    const year = new Date().getFullYear();
+    const lastNumber = arretes.reduce((max, arrete) => {
+      const match = arrete.numero.match(new RegExp(`^AR-${year}-(\\d+)(?:-[A-Z]+)?$`));
+      return match?.[1] ? Math.max(max, Number(match[1])) : max;
+    }, 149);
+    return lastNumber + 1;
+  }, [arretes]);
   const phaseIdCounter = useRef(1);
 
   /* ---- Contenu juridique (arrêté complexe) ---- */
