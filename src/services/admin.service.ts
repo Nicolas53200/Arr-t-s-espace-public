@@ -1,5 +1,6 @@
 import type { ApiResponse, Role } from "@/types";
 import { apiClient } from "./api-client";
+import type { TenantInfo } from "@/types";
 
 export interface AdminUserRecord {
   id: string;
@@ -26,6 +27,9 @@ export interface CreatedInvitation extends Omit<InvitationRecord, "expires_at" |
 }
 
 export const AdminService = {
+  updateTenantConfiguration(updates: Partial<Pick<TenantInfo, "nom" | "logo" | "adresse" | "telephone" | "email_contact" | "devise" | "nom_maire" | "titre_maire" | "tampon">>): Promise<ApiResponse<TenantInfo>> {
+    return apiClient.patch<ApiResponse<TenantInfo>>("/admin/tenant-configuration", updates);
+  },
   users(): Promise<ApiResponse<AdminUserRecord[]>> {
     return apiClient.get<ApiResponse<AdminUserRecord[]>>("/admin/users");
   },

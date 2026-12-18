@@ -7,8 +7,20 @@ import { requirePlatformAdmin, signToken } from "../middleware/auth.js";
 import { getPool } from "../db/pool.js";
 import { creerJeton, courrielValide, empreinteJeton, lienApplication } from "../services/access-tokens.js";
 import { envoyerCourriel } from "../services/mailer.js";
+import { synchroniserTextesNationaux } from "../services/national-texts.js";
 
 const router = Router();
+
+router.post("/national-texts/sync", requirePlatformAdmin, async (_req: AuthenticatedRequest, res: Response) => {
+  try {
+    const result = await synchroniserTextesNationaux();
+    res.json({ data: result, success: true });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Erreur de synchronisation.";
+    const status = message.includes("absents") ? 503 : 502;
+    res.status(status).json({ data: null, success: false, error: message });
+  }
+});
 
 router.post("/auth/login", async (req: AuthenticatedRequest, res: Response) => {
   const { email, password } = req.body as { email?: string; password?: string };

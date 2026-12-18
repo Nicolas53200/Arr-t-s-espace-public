@@ -1,4 +1,4 @@
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 import { Plus, Shield, MapPin, Archive, Scale, CheckCircle2, AlertCircle, History, ChevronUp, ChevronDown, Clock, RefreshCw, X, Check, Download, Upload, FileText, ExternalLink } from "lucide-react";
 import { useReferences } from "@/contexts/ReferencesContext";
 import { useToast } from "@/contexts/ToastContext";
@@ -10,6 +10,8 @@ import { exportReferencesCSV, telechargerCSV } from "@/lib/export";
 import type { Reference, CategorieReference, PieceJointe } from "@/types";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { validerChamp } from "@/lib/validation";
+import { ENV } from "@/config/env";
+import { NationalTextsService, type TexteNational, type VersionTexteNational } from "@/services/national-texts.service";
 
 interface RefEdition {
   mode: "new" | "update";
@@ -36,7 +38,21 @@ export default function ReferencesPage() {
   const [historiquesOuverts, setHistoriquesOuverts] = useState<Set<string>>(new Set());
   const [refEnEdition, setRefEnEdition] = useState<RefEdition | null>(null);
   const [showImport, setShowImport] = useState(false);
+  const [textesNationaux, setTextesNationaux] = useState<TexteNational[]>([]);
+  const [historiquesNationaux, setHistoriquesNationaux] = useState<Record<string, VersionTexteNational[]>>({});
+  const [chargementNational, setChargementNational] = useState(!ENV.USE_MOCK);
   const isMobile = useMediaQuery("(max-width: 768px)");
+
+  useEffect(() => {
+    if (ENV.USE_MOCK) return;
+    let active = true;
+    void NationalTextsService.lister().then((response) => {
+      if (active) setTextesNationaux(response.data);
+    }).catch((error: unknown) => {
+      console.error("Impossible de charger les textes nationaux :", error);
+    }).finally(() => { if (active) setChargementNational(false); });
+    return () => { active = false; };
+  }, []);
 
   const alertes = references.filter((r) => {
     if (!r.actif || !r.date_fin_validite) return false;
@@ -47,6 +63,19 @@ export default function ReferencesPage() {
   });
 
   const rpc = (cat: CategorieReference) => references.filter((r) => r.categorie === cat);
+
+  async function chargerHistoriqueNational(id: string) {
+    if (historiquesNationaux[id]) {
+      setHistoriquesNationaux((previous) => { const next = { ...previous }; delete next[id]; return next; });
+      return;
+    }
+    try {
+      const response = await NationalTextsService.versions(id);
+      setHistoriquesNationaux((previous) => ({ ...previous, [id]: response.data }));
+    } catch (error) {
+      toast.warning(error instanceof Error ? error.message : "Impossible de charger l’historique.");
+    }
+  }
 
   function toggleHistorique(id: string) {
     setHistoriquesOuverts((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
@@ -100,6 +129,39 @@ export default function ReferencesPage() {
           <button className="btn-primary" onClick={() => setRefEnEdition({ mode: "new", code: "", cat: catRefActive === "base_legale" ? "delegation" : catRefActive, label: "", titulaire: "", numero: "", date: "", date_debut_validite: "", date_fin_validite: "", texte_applicable: "" })} style={{ fontSize: 12 }}><Plus size={13} />Nouvelle</button>
         </div>
       </div>
+
+      {!ENV.USE_MOCK && <section style={{ border: "1px solid #D9E5F2", borderRadius: 8, background: "#F5F8FC", padding: 16, marginBottom: 18 }}>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "center", marginBottom: 10 }}>
+          <div>
+            <h3 className="fd" style={{ fontSize: 16, margin: "0 0 3px", color: "#1E3A5F" }}>Textes nationaux — Légifrance</h3>
+            <p style={{ fontSize: 11, color: "#667085", margin: 0 }}>Références nationales en lecture seule, indépendantes des références municipales.</p>
+          </div>
+          <span style={{ fontSize: 10, color: "#667085", whiteSpace: "nowrap" }}>{chargementNational ? "Chargement…" : `${textesNationaux.filter((texte) => texte.content).length}/${textesNationaux.length} textes synchronisés`}</span>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 8 }}>
+          {textesNationaux.map((texte) => <details key={texte.source_id} style={{ background: "white", border: "1px solid #E4EAF1", borderRadius: 6, padding: "9px 11px" }}>
+            <summary style={{ cursor: "pointer", fontSize: 12, color: "#1E3A5F", fontWeight: 600 }}>{texte.title}</summary>
+            <div style={{ fontSize: 10, color: "#667085", marginTop: 8 }}>
+              <p style={{ margin: "0 0 5px" }}>{texte.version_label ?? "Texte non synchronisé"} · {texte.versions_count} version{texte.versions_count === 1 ? "" : "s"}</p>
+              {texte.content ? <p style={{ whiteSpace: "pre-wrap", lineHeight: 1.5, maxHeight: 180, overflow: "auto", margin: "0 0 7px" }}>{texte.content}</p> : <p style={{ margin: "0 0 7px" }}>Configurez les identifiants API PISTE dans l’environnement serveur pour activer la synchronisation automatique.</p>}
+              {texte.id && texte.versions_count > 0 && <div style={{ margin: "0 0 7px" }}>
+                <button type="button" className="btn-secondary" onClick={() => void chargerHistoriqueNational(texte.id)} style={{ fontSize: 10, padding: "4px 7px" }}>
+                  <History size={11} />{historiquesNationaux[texte.id] ? "Masquer l’historique" : `Historique (${texte.versions_count})`}
+                </button>
+                {historiquesNationaux[texte.id] && <div style={{ marginTop: 7, borderLeft: "2px solid #D9E5F2", paddingLeft: 9 }}>
+                  {historiquesNationaux[texte.id]!.map((version) => <details key={version.id} style={{ marginBottom: 7 }}>
+                    <summary style={{ cursor: "pointer" }}>{version.version_label} · récupéré le {fmtDate(version.fetched_at)}</summary>
+                    <p style={{ whiteSpace: "pre-wrap", maxHeight: 140, overflow: "auto", margin: "5px 0 0", lineHeight: 1.45 }}>{version.content}</p>
+                    {version.source_version_id && <a href={`https://www.legifrance.gouv.fr/codes/article_lc/${version.source_version_id}`} target="_blank" rel="noreferrer" style={{ color: "#1E3A5F" }}>Ouvrir cette version officielle <ExternalLink size={10} style={{ verticalAlign: "middle" }} /></a>}
+                  </details>)}
+                </div>}
+              </div>}
+              <a href={texte.url} target="_blank" rel="noreferrer" style={{ color: "#1E3A5F" }}>Consulter la source officielle <ExternalLink size={10} style={{ verticalAlign: "middle" }} /></a>
+              {texte.last_checked_at && <span style={{ marginLeft: 8 }}>Vérifié le {fmtDate(texte.last_checked_at)}</span>}
+            </div>
+          </details>)}
+        </div>
+      </section>}
 
       {alertes.length > 0 && (
         <div style={{ background: "#FEF3C7", border: "1px solid #FCD34D", borderRadius: 7, padding: "9px 13px", marginBottom: 14, display: "flex", gap: 8, alignItems: "flex-start" }}>

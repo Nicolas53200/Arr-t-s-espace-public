@@ -120,6 +120,13 @@ brouillon -> en_relecture -> valide -> publie -> modifie -> publie
               brouillon               abroge
 ```
 
+### Textes juridiques nationaux
+
+- Les références nationales sont récupérées par le serveur depuis l’API officielle Légifrance via PISTE, puis conservées avec un historique de versions.
+- Configurer `PISTE_CLIENT_ID` et `PISTE_CLIENT_SECRET` dans l’environnement serveur après avoir créé l’application PISTE, activé l’API Légifrance de production et accepté ses conditions d’utilisation. Ne jamais exposer ces secrets dans une variable `VITE_*`.
+- Une synchronisation est lancée au démarrage puis toutes les 24 heures. L’administration de la plateforme peut aussi demander une synchronisation avec `POST /api/platform/national-texts/sync`.
+- Les références municipales restent gérées séparément par chaque commune. Les versions nationales utilisées dans un arrêté sont figées dans son historique signé.
+
 ## Documentation
 
 Les decisions architecturales sont documentees dans `docs/adr/` :

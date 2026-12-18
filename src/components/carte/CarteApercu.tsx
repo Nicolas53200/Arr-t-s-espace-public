@@ -15,6 +15,7 @@
 import { useEffect, useRef, useState, useMemo, Fragment } from "react";
 import { MapContainer, TileLayer, Polyline, CircleMarker, Popup, useMap } from "react-leaflet";
 import L from "leaflet";
+import { FOND_CARTE_ATTRIBUTION, FOND_CARTE_URL } from "@/config/map";
 import { TYPES_IMPACT } from "@/data/types-impact";
 import { MapPin, Loader2 } from "lucide-react";
 import type { CodeImpact } from "@/types";
@@ -498,8 +499,8 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
           zoomControl={false}
         >
           <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+            attribution={FOND_CARTE_ATTRIBUTION}
+            url={FOND_CARTE_URL}
           />
           <InitView centre={defaultCenter} />
           <FitVoies voies={localisees} centre={centre} />

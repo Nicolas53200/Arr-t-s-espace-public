@@ -6,6 +6,7 @@ import type { AuthenticatedRequest } from "../types.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 import { getPool, tenantQuery, withTenantTransaction } from "../db/pool.js";
 import { genererPdfArrete } from "../services/pdf-arrete.js";
+import { figerReferencesNationales } from "../services/national-texts.js";
 import type { Arrete, StatutArrete, Commentaire } from "../../src/types/domain.js";
 
 const router = Router();
@@ -149,7 +150,14 @@ router.get("/:id/pdf", requireAuth, async (req: AuthenticatedRequest, res: Respo
       adresse: tenantRow.adresse,
       logo: typeof tenantRow.configuration.logo === "string" ? tenantRow.configuration.logo : undefined,
     };
-    const pdfStream = genererPdfArrete(
+    const referencesNationales = (arrete.references_nationales_snapshot ?? []).map((reference) => ({
+      label: reference.title,
+      numero: reference.source_id,
+      date: reference.effective_from ?? reference.fetched_at,
+      texte_applicable: null,
+      version_label: reference.version_label,
+    }));
+    const pdfStream = await genererPdfArrete(
       {
         numero: arrete.numero,
         titre: arrete.titre,
@@ -165,7 +173,7 @@ router.get("/:id/pdf", requireAuth, async (req: AuthenticatedRequest, res: Respo
         statut: arrete.statut,
       },
       tenant,
-      refs.rows,
+      [...refs.rows, ...referencesNationales],
     );
     const safeNumero = arrete.numero.replace(/[^a-zA-Z0-9_-]/g, "_");
     res.setHeader("Content-Type", "application/pdf");
@@ -192,6 +200,7 @@ router.post("/", requireAuth, requireRole("redacteur"), async (req: Authenticate
         [tenantId],
       );
       const number = body.numero?.trim() || `AR-${new Date().getFullYear()}-${String(Number(count.rows[0]!.count) + 1).padStart(4, "0")}`;
+      const referencesNationales = await figerReferencesNationales(client, body.type_code!);
       const arrete: Arrete = {
         ...(body as Arrete),
         id: body.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.id) ? body.id : randomUUID(),
@@ -207,6 +216,7 @@ router.post("/", requireAuth, requireRole("redacteur"), async (req: Authenticate
         voies: body.voies ?? [],
         troncons: body.troncons ?? [],
         versions: body.versions ?? [],
+        references_nationales_snapshot: referencesNationales.length ? referencesNationales as Arrete["references_nationales_snapshot"] : body.references_nationales_snapshot,
         arrete_abrogation: null,
       };
       await client.query(
@@ -260,6 +270,8 @@ router.put("/:id", requireAuth, requireRole("redacteur"), async (req: Authentica
         statut: existing.statut === "brouillon" ? "brouillon" : "modifie",
         versions: [...existing.versions, previousVersion],
       };
+      const referencesNationales = await figerReferencesNationales(client, next.type_code);
+      if (referencesNationales.length) next.references_nationales_snapshot = referencesNationales as Arrete["references_nationales_snapshot"];
       await client.query(
         `UPDATE arretes SET type_code=$1, type_label=$2, titre=$3, statut=$4, date_debut=$5,
           date_fin=$6, voies=$7, troncons=$8, versions=$9, payload=$10

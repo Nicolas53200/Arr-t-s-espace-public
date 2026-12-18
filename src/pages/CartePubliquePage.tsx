@@ -1,6 +1,7 @@
 import { useState, useMemo, useCallback, useRef } from "react";
 import { MapContainer, TileLayer, GeoJSON, Marker, Popup, useMap } from "react-leaflet";
 import L from "leaflet";
+import { FOND_CARTE_ATTRIBUTION, FOND_CARTE_URL } from "@/config/map";
 import { Globe, Filter, Rss, FileJson, ChevronDown, AlertTriangle, Search, X, MapPin } from "lucide-react";
 import { getArretesPublics, getCollectivites } from "@/lib/registre";
 import { TYPES_IMPACT } from "@/data/types-impact";
@@ -600,8 +601,8 @@ export default function CartePubliquePage() {
             zoomControl={true}
           >
             <TileLayer
-              attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-              url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              attribution={FOND_CARTE_ATTRIBUTION}
+              url={FOND_CARTE_URL}
               maxZoom={19}
             />
 

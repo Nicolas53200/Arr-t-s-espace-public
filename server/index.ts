@@ -18,13 +18,14 @@ import notificationsRoutes from "./routes/notifications.js";
 import auditRoutes from "./routes/audit.js";
 import adminRoutes from "./routes/admin.js";
 import platformRoutes from "./routes/platform.js";
+import nationalTextsRoutes from "./routes/national-texts.js";
+import { demarrerSynchronisationAutomatique } from "./services/national-texts.js";
 
 const app = express();
 const PORT = Number.parseInt(process.env.PORT ?? "3001", 10);
 
 app.disable("x-powered-by");
-// OpenStreetMap's public tile service requires browser requests to include a
-// valid Referer. Keep cross-origin disclosure limited to the site origin.
+// Keep cross-origin disclosure limited to the site origin.
 app.use(helmet({ referrerPolicy: { policy: "strict-origin-when-cross-origin" } }));
 app.use(cors({ origin: process.env.CORS_ORIGIN ? process.env.CORS_ORIGIN.split(",").map((v) => v.trim()) : false }));
 app.use(express.json({ limit: "10mb" }));
@@ -47,6 +48,7 @@ app.use("/api/platform", platformRoutes);
 app.use("/api", requireAuth, extractTenant);
 app.use("/api/arretes", arretesRoutes);
 app.use("/api/references", referencesRoutes);
+app.use("/api/national-texts", nationalTextsRoutes);
 app.use("/api/notifications", notificationsRoutes);
 app.use("/api/audit", auditRoutes);
 app.use("/api/admin", adminRoutes);
@@ -74,6 +76,7 @@ export async function startServer(): Promise<void> {
   await runMigrations();
   await createBootstrapAccountIfConfigured();
   await createBootstrapPlatformAdminIfConfigured();
+  demarrerSynchronisationAutomatique();
   const server = app.listen(PORT, "127.0.0.1", () => {
     console.log(`Serveur Actes360 démarré sur le port ${PORT}`);
   });

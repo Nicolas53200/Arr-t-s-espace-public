@@ -28,6 +28,7 @@ interface ReferenceVisa {
   numero: string;
   date: string;
   texte_applicable?: string | null;
+  version_label?: string;
 }
 
 const COULEURS = {
@@ -51,11 +52,11 @@ function formatDateFr(d: string): string {
   }
 }
 
-export function genererPdfArrete(
+export async function genererPdfArrete(
   arrete: ArreteData,
   tenant: TenantData,
   references: ReferenceVisa[],
-): Readable {
+): Promise<Readable> {
   const doc = new PDFDocument({
     size: "A4",
     margins: { top: 60, bottom: 60, left: 60, right: 60 },
@@ -133,7 +134,9 @@ export function genererPdfArrete(
       doc
         .fontSize(9)
         .fillColor(COULEURS.texte)
-        .text(`• ${ref.label} (n° ${ref.numero} du ${formatDateFr(ref.date)})`, {
+        .text(ref.version_label
+          ? `• ${ref.label} — ${ref.version_label}`
+          : `• ${ref.label} (n° ${ref.numero} du ${formatDateFr(ref.date)})`, {
           indent: 20,
         })
         .moveDown(0.2);
@@ -287,17 +290,76 @@ export function genererPdfArrete(
     doc.roundedRect(mapX, mapY, mapWidth, mapHeight, 6).fillAndStroke("#F7F8F5", COULEURS.bordure);
 
     const allCoords = [...traces.flatMap((t) => t.coordonnees!), ...annotations.flatMap((a) => a.coordonnees)];
-    const latMoyenne = allCoords.reduce((sum, p) => sum + p[1] / allCoords.length, 0);
-    const cosLat = Math.cos((latMoyenne * Math.PI) / 180);
-    const projected = allCoords.map(([lng, lat]) => [lng * cosLat, -lat] as [number, number]);
-    const minX = Math.min(...projected.map((p) => p[0]));
-    const maxX = Math.max(...projected.map((p) => p[0]));
-    const minY = Math.min(...projected.map((p) => p[1]));
-    const maxY = Math.max(...projected.map((p) => p[1]));
-    const pad = 32;
-    const scale = Math.min((mapWidth - pad * 2) / Math.max(maxX - minX, 0.00005), (mapHeight - pad * 2) / Math.max(maxY - minY, 0.00005));
-    const px = (lng: number) => mapX + pad + (lng * cosLat - minX) * scale + ((mapWidth - pad * 2) - (maxX - minX) * scale) / 2;
-    const py = (lat: number) => mapY + pad + (-lat - minY) * scale + ((mapHeight - pad * 2) - (maxY - minY) * scale) / 2;
+    const tileSize = 256;
+    const mercator = (lng: number, lat: number, zoom: number): [number, number] => {
+      const world = tileSize * 2 ** zoom;
+      const safeLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+      const sinLat = Math.sin(safeLat * Math.PI / 180);
+      return [world * (lng + 180) / 360, world * (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI))];
+    };
+    const zoomLimit = 19;
+    const atMaxZoom = allCoords.map(([lng, lat]) => mercator(lng, lat, zoomLimit));
+    const spanXAtMax = Math.max(...atMaxZoom.map((p) => p[0])) - Math.min(...atMaxZoom.map((p) => p[0]));
+    const spanYAtMax = Math.max(...atMaxZoom.map((p) => p[1])) - Math.min(...atMaxZoom.map((p) => p[1]));
+    const usableWidth = mapWidth - 36;
+    const usableHeight = mapHeight - 36;
+    let zoom = Math.max(2, Math.min(zoomLimit, Math.floor(zoomLimit + Math.log2(Math.min(usableWidth / Math.max(spanXAtMax, 1), usableHeight / Math.max(spanYAtMax, 1))) - 2)));
+    while (zoom > 2) {
+      const sample = allCoords.map(([lng, lat]) => mercator(lng, lat, zoom));
+      const cols = Math.floor(Math.max(...sample.map((p) => p[0])) / tileSize) - Math.floor(Math.min(...sample.map((p) => p[0])) / tileSize) + 1;
+      const rows = Math.floor(Math.max(...sample.map((p) => p[1])) / tileSize) - Math.floor(Math.min(...sample.map((p) => p[1])) / tileSize) + 1;
+      if (cols * rows <= 16) break;
+      zoom--;
+    }
+    const projected = allCoords.map(([lng, lat]) => mercator(lng, lat, zoom));
+    let minX = Math.min(...projected.map((p) => p[0]));
+    let maxX = Math.max(...projected.map((p) => p[0]));
+    let minY = Math.min(...projected.map((p) => p[1]));
+    let maxY = Math.max(...projected.map((p) => p[1]));
+    const sourceWidth = Math.max(maxX - minX, 32);
+    const sourceHeight = Math.max(maxY - minY, 32);
+    const targetAspect = usableWidth / usableHeight;
+    const sourceAspect = sourceWidth / sourceHeight;
+    if (sourceAspect < targetAspect) {
+      const expanded = sourceHeight * targetAspect;
+      const extra = (expanded - sourceWidth) / 2;
+      minX -= extra; maxX += extra;
+    } else {
+      const expanded = sourceWidth / targetAspect;
+      const extra = (expanded - sourceHeight) / 2;
+      minY -= extra; maxY += extra;
+    }
+    const scale = Math.min(usableWidth / (maxX - minX), usableHeight / (maxY - minY));
+    const offsetX = mapX + (mapWidth - (maxX - minX) * scale) / 2;
+    const offsetY = mapY + (mapHeight - (maxY - minY) * scale) / 2;
+    const px = (lng: number, lat: number) => offsetX + (mercator(lng, lat, zoom)[0] - minX) * scale;
+    const py = (lng: number, lat: number) => offsetY + (mercator(lng, lat, zoom)[1] - minY) * scale;
+
+    // Fond IGN avec contexte routier. Une indisponibilité du service ne bloque pas le PDF.
+    const firstTileX = Math.floor(minX / tileSize);
+    const lastTileX = Math.floor(maxX / tileSize);
+    const firstTileY = Math.floor(minY / tileSize);
+    const lastTileY = Math.floor(maxY / tileSize);
+    const tileJobs: Array<Promise<{ x: number; y: number; image: Buffer } | null>> = [];
+    for (let tileY = firstTileY; tileY <= lastTileY; tileY++) {
+      for (let tileX = firstTileX; tileX <= lastTileX; tileX++) {
+        if (tileJobs.length >= 16) break;
+        const url = `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX=${zoom}&TILEROW=${tileY}&TILECOL=${tileX}&FORMAT=image/png`;
+        tileJobs.push(fetch(url, { signal: AbortSignal.timeout(6000) })
+          .then(async (response) => response.ok ? { x: tileX, y: tileY, image: Buffer.from(await response.arrayBuffer()) } : null)
+          .catch(() => null));
+      }
+    }
+    const mapTiles = await Promise.all(tileJobs);
+    doc.save().roundedRect(mapX, mapY, mapWidth, mapHeight, 6).clip();
+    for (const tile of mapTiles) {
+      if (!tile) continue;
+      try {
+        doc.image(tile.image, offsetX + (tile.x * tileSize - minX) * scale, offsetY + (tile.y * tileSize - minY) * scale, { width: tileSize * scale, height: tileSize * scale });
+      } catch { /* Continue with the remaining tiles and overlays. */ }
+    }
+    doc.restore();
+    doc.roundedRect(mapX, mapY, mapWidth, mapHeight, 6).strokeColor(COULEURS.bordure).lineWidth(0.7).stroke();
     const colors: Record<string, string> = {
       circulation_interdite: "#B91C1C", stationnement_interdit: "#D9730D", deviation: "#7C3AED",
       zone_reservee: "#0369A1", passage_maintenu: "#2F6B4F", alternat: "#92400E",
@@ -307,19 +369,19 @@ export function genererPdfArrete(
       const color = colors[trace.impact] ?? "#475569";
       if (trace.geometrie_type === "Polygon") {
         doc.save().fillColor(color, 0.2).strokeColor(color).lineWidth(2)
-          .polygon(points.map(([lng, lat]) => [px(lng), py(lat)])).fillAndStroke().restore();
+          .polygon(points.map(([lng, lat]) => [px(lng, lat), py(lng, lat)])).fillAndStroke().restore();
       } else {
         const [first, ...rest] = points;
-        doc.lineWidth(9).strokeColor("#FFFFFF").moveTo(px(first![0]), py(first![1]));
-        for (const point of rest) doc.lineTo(px(point[0]), py(point[1]));
+        doc.lineWidth(9).strokeColor("#FFFFFF").moveTo(px(first![0], first![1]), py(first![0], first![1]));
+        for (const point of rest) doc.lineTo(px(point[0], point[1]), py(point[0], point[1]));
         doc.stroke();
-        doc.lineWidth(5).strokeColor(color).moveTo(px(first![0]), py(first![1]));
-        for (const point of rest) doc.lineTo(px(point[0]), py(point[1]));
+        doc.lineWidth(5).strokeColor(color).moveTo(px(first![0], first![1]), py(first![0], first![1]));
+        for (const point of rest) doc.lineTo(px(point[0], point[1]), py(point[0], point[1]));
         doc.stroke();
       }
       const middle = points[Math.floor((points.length - 1) / 2)]!;
       doc.font("Helvetica-Bold").fontSize(8).fillColor(COULEURS.texte)
-        .text(trace.label || trace.voie_id, px(middle[0]) + 3, py(middle[1]) - 13, { width: 140, lineBreak: false });
+        .text(trace.label || trace.voie_id, px(middle[0], middle[1]) + 3, py(middle[0], middle[1]) - 13, { width: 140, lineBreak: false });
     }
     const annotationStyles: Record<AnnotationCarte["type"], { label: string; symbol: string; color: string }> = {
       sens_course: { label: "Sens de la course", symbol: "➤", color: "#7C3AED" },
@@ -332,20 +394,20 @@ export function genererPdfArrete(
       const style = annotationStyles[annotation.type];
       const points = annotation.coordonnees;
       if (annotation.type === "sens_course") {
-        doc.save().lineWidth(6).strokeColor(style.color).dash(8, { space: 4 }).moveTo(px(points[0]![0]), py(points[0]![1]));
-        for (const point of points.slice(1)) doc.lineTo(px(point[0]), py(point[1]));
+        doc.save().lineWidth(6).strokeColor(style.color).dash(8, { space: 4 }).moveTo(px(points[0]![0], points[0]![1]), py(points[0]![0], points[0]![1]));
+        for (const point of points.slice(1)) doc.lineTo(px(point[0], point[1]), py(point[0], point[1]));
         doc.stroke().undash().restore();
         const from = points[points.length - 2]!;
         const to = points[points.length - 1]!;
-        const ax = px(to[0]); const ay = py(to[1]);
-        const angle = Math.atan2(py(to[1]) - py(from[1]), px(to[0]) - px(from[0]));
+        const ax = px(to[0], to[1]); const ay = py(to[0], to[1]);
+        const angle = Math.atan2(py(to[0], to[1]) - py(from[0], from[1]), px(to[0], to[1]) - px(from[0], from[1]));
         doc.save().fillColor(style.color).translate(ax, ay).rotate(angle * 180 / Math.PI)
           .polygon([[0, 0], [-12, -6], [-12, 6]]).fill().restore();
         const mid = points[Math.floor((points.length - 1) / 2)]!;
-        doc.font("Helvetica-Bold").fontSize(8).fillColor(style.color).text(annotation.label, px(mid[0]) + 3, py(mid[1]) - 14, { width: 150 });
+        doc.font("Helvetica-Bold").fontSize(8).fillColor(style.color).text(annotation.label, px(mid[0], mid[1]) + 3, py(mid[0], mid[1]) - 14, { width: 150 });
       } else {
         const [lng, lat] = points[0]!;
-        const x = px(lng); const y = py(lat);
+        const x = px(lng, lat); const y = py(lng, lat);
         doc.circle(x, y, 11).fillAndStroke(style.color, "#FFFFFF");
         doc.font("Helvetica-Bold").fontSize(9).fillColor("#FFFFFF").text(style.symbol, x - 6, y - 5, { width: 12, align: "center" });
         doc.font("Helvetica-Bold").fontSize(8).fillColor(COULEURS.texte).text(annotation.label, x + 14, y - 4, { width: 150, lineBreak: false });
@@ -369,6 +431,8 @@ export function genererPdfArrete(
     }
     doc.font("Helvetica-Oblique").fontSize(8).fillColor(COULEURS.secondaire)
       .text("Schéma généré à partir des tracés géographiques saisis dans Actes360. Vérifier la concordance avec le terrain avant signature.", mapX, legendY + 22, { width: mapWidth });
+    doc.font("Helvetica").fontSize(7).fillColor(COULEURS.secondaire)
+      .text("Fond cartographique : © IGN – Géoplateforme", mapX, legendY + 34, { width: mapWidth, align: "right" });
   } else if (arrete.troncons.length > 0) {
     doc.addPage({ margins: { top: 54, bottom: 52, left: 48, right: 48 } });
     doc.font("Helvetica-Bold").fontSize(14).fillColor(COULEURS.primaire)

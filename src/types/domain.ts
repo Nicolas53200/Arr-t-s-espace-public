@@ -161,6 +161,8 @@ export interface Arrete {
   references_locales_ids?: string[];
   /** Copie figée des références choisies à la validation de cette version. */
   references_locales_snapshot?: ReferenceLocaleSnapshot[];
+  /** Versions des articles nationaux utilisés lors de la rédaction, figées à la validation. */
+  references_nationales_snapshot?: { id: string; source_id: string; source_version_id: string; title: string; url: string; version_label: string; content: string; content_sha256: string; effective_from: string | null; fetched_at: string }[];
   /** Parcours fléchés, points de secours, traversées autorisées et annotations libres du plan. */
   annotations_carte?: AnnotationCarte[];
 }

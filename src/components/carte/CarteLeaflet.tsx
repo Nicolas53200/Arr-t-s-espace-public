@@ -7,6 +7,7 @@ import {
 } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
+import { FOND_CARTE_ATTRIBUTION, FOND_CARTE_URL } from "@/config/map";
 import type { Arrete } from "@/types";
 import { VOIES } from "@/data/voies";
 import { getVoieGeo } from "@/data/voies-geo";
@@ -237,8 +238,8 @@ export default function CarteLeaflet({
       >
         <SuivreCentre centre={centre} />
         <TileLayer
-          attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
-          url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+          attribution={FOND_CARTE_ATTRIBUTION}
+          url={FOND_CARTE_URL}
           maxZoom={19}
         />
         {featureCollection.features.length > 0 && (

@@ -41,6 +41,56 @@ router.get("/invitations", requireAuth, requireRole("admin"), async (req: Authen
   }
 });
 
+router.patch("/tenant-configuration", requireAuth, requireRole("admin"), async (req: AuthenticatedRequest, res: Response) => {
+  const allowed = ["nom", "logo", "adresse", "telephone", "email_contact", "devise", "nom_maire", "titre_maire", "tampon"] as const;
+  const body = req.body as Record<string, unknown>;
+  const configuration: Record<string, string> = {};
+  for (const key of allowed) {
+    if (key === "nom" || body[key] === undefined) continue;
+    const value = body[key];
+    if (typeof value !== "string" || value.length > (key === "logo" || key === "tampon" ? 700_000 : 500)) {
+      res.status(400).json({ data: null, success: false, error: `Valeur invalide pour ${key}.` });
+      return;
+    }
+    if ((key === "logo" || key === "tampon") && value && !/^data:image\/(?:png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/.test(value)) {
+      res.status(400).json({ data: null, success: false, error: "Les images du PDF doivent être au format PNG ou JPEG." });
+      return;
+    }
+    configuration[key] = value.trim();
+  }
+  const nom = body.nom;
+  if (nom !== undefined && (typeof nom !== "string" || !nom.trim() || nom.length > 200)) {
+    res.status(400).json({ data: null, success: false, error: "Le nom de la collectivité est invalide." });
+    return;
+  }
+  try {
+    const updated = await withTenantTransaction(req.tenantId!, async (client) => {
+      const { rows } = await client.query<{ nom: string; code_postal: string; siren: string; configuration: Record<string, unknown> }>(
+        `UPDATE tenants
+         SET nom = COALESCE($2, nom), configuration = configuration || $3::jsonb
+         WHERE id = $1
+         RETURNING nom, code_postal, siren, configuration`,
+        [req.tenantId, typeof nom === "string" ? nom.trim() : null, JSON.stringify(configuration)],
+      );
+      if (!rows[0]) return null;
+      await client.query(
+        `INSERT INTO audit_log (tenant_id, user_id, action, entity_type, entity_id, details)
+         VALUES ($1, $2, 'modification', 'configuration_commune', $1, $3)`,
+        [req.tenantId, req.user!.id, { fields: [...Object.keys(configuration), ...(nom ? ["nom"] : [])] }],
+      );
+      return rows[0];
+    });
+    if (!updated) {
+      res.status(404).json({ data: null, success: false, error: "Collectivité introuvable." });
+      return;
+    }
+    res.json({ data: { id: req.tenantId, ...updated.configuration, nom: updated.nom, code_postal: updated.code_postal, siren: updated.siren }, success: true });
+  } catch (error) {
+    console.error("Erreur de sauvegarde de la configuration de la commune :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible d’enregistrer la configuration." });
+  }
+});
+
 router.post("/users/invitations", requireAuth, requireRole("admin"), async (req: AuthenticatedRequest, res: Response) => {
   const body = req.body as { nom?: string; email?: string; role?: string };
   const nom = body.nom?.trim() ?? "";

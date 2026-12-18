@@ -191,7 +191,11 @@ export default function AdminPage() {
       )}
 
       {onglet === "configuration" && (
-        <ConfigurationTab config={config} setConfig={setConfig} updateTenant={updateTenant} toast={toast} />
+        <ConfigurationTab config={config} setConfig={setConfig} updateTenant={updateTenant} persistTenant={async (updates) => {
+          if (!ENV.USE_MOCK) {
+            await AdminService.updateTenantConfiguration(updates);
+          } else updateTenant(updates);
+        }} toast={toast} />
       )}
 
       {onglet === "modules" && (
@@ -344,15 +348,18 @@ function ConfigurationTab({
   config,
   setConfig,
   updateTenant,
+  persistTenant,
   toast,
 }: {
   config: ConfigTenant;
   setConfig: React.Dispatch<React.SetStateAction<ConfigTenant>>;
   updateTenant: (updates: Partial<{ nom: string; logo?: string; adresse?: string; telephone?: string; email_contact?: string; devise?: string; nom_maire?: string; titre_maire?: string; tampon?: string }>) => void;
+  persistTenant: (updates: Partial<{ nom: string; logo?: string; adresse?: string; telephone?: string; email_contact?: string; devise?: string; nom_maire?: string; titre_maire?: string; tampon?: string }>) => Promise<void>;
   toast: { success: (msg: string) => void; warning: (msg: string) => void };
 }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const tamponInputRef = useRef<HTMLInputElement>(null);
+  const [saving, setSaving] = useState(false);
 
   function handleLogoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -394,19 +401,26 @@ function ConfigurationTab({
     if (tamponInputRef.current) tamponInputRef.current.value = "";
   }
 
-  function handleSave() {
-    updateTenant({
+  async function handleSave() {
+    const updates = {
       nom: config.nom,
-      logo: config.logo,
+      logo: config.logo ?? "",
       adresse: config.adresse,
       telephone: config.telephone,
       email_contact: config.email_contact,
       devise: config.devise,
       nom_maire: config.nom_maire,
       titre_maire: config.titre_maire,
-      tampon: config.tampon,
-    });
-    toast.success("Configuration enregistree");
+      tampon: config.tampon ?? "",
+    };
+    setSaving(true);
+    try {
+      await persistTenant(updates);
+      updateTenant(updates);
+      toast.success("Configuration enregistrée sur le serveur");
+    } catch (error) {
+      toast.warning(error instanceof Error ? error.message : "Impossible d’enregistrer la configuration.");
+    } finally { setSaving(false); }
   }
 
   const champ = (label: string, valeur: string | undefined, field: keyof ConfigTenant, placeholder?: string) => (
@@ -417,6 +431,8 @@ function ConfigurationTab({
         value={valeur ?? ""}
         onChange={(e) => setConfig((prev) => ({ ...prev, [field]: e.target.value }))}
         placeholder={placeholder}
+        readOnly={field === "siren"}
+        title={field === "siren" ? "Le SIREN est défini à la création de la commune." : undefined}
         style={{ width: "100%", boxSizing: "border-box" }}
       />
     </div>
@@ -446,7 +462,7 @@ function ConfigurationTab({
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/png,image/jpeg,image/svg+xml"
+              accept="image/png,image/jpeg"
               onChange={handleLogoUpload}
               style={{ display: "none" }}
             />
@@ -458,7 +474,7 @@ function ConfigurationTab({
                 <Trash2 size={12} />Supprimer
               </button>
             )}
-            <p style={{ fontSize: 10, color: "#A6A399", margin: 0 }}>PNG, JPG ou SVG. 500 Ko max.</p>
+            <p style={{ fontSize: 10, color: "#A6A399", margin: 0 }}>PNG ou JPG. 500 Ko max.</p>
           </div>
         </div>
       </div>
@@ -508,7 +524,7 @@ function ConfigurationTab({
               <input
                 ref={tamponInputRef}
                 type="file"
-                accept="image/png,image/jpeg,image/svg+xml"
+                accept="image/png,image/jpeg"
                 onChange={handleTamponUpload}
                 style={{ display: "none" }}
               />
@@ -579,8 +595,8 @@ function ConfigurationTab({
         </div>
 
         <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 18 }}>
-          <button className="btn-primary" onClick={handleSave} style={{ fontSize: 12 }}>
-            <Check size={12} />Enregistrer
+          <button className="btn-primary" onClick={() => void handleSave()} style={{ fontSize: 12 }} disabled={saving}>
+            <Check size={12} />{saving ? "Enregistrement…" : "Enregistrer"}
           </button>
         </div>
       </div>
