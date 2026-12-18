@@ -81,7 +81,165 @@ function midpointIcon() {
 
 const ANNOTATION_INFO: Record<TypeAnnotationCarte, { label: string; symbole: string; couleur: string; forme: "point" | "ligne" }> = {
   sens_course: { label: "Sens de la course", symbole: "➤", couleur: "#7C3AED", forme: "ligne" },
-  passage_secours: { label: "Passage secours", symbole: "S", c…1616 tokens truncated…te[] = [];
+  passage_secours: { label: "Passage secours", symbole: "S", couleur: "#047857", forme: "point" },
+  traversee_autorisee: { label: "Traversée autorisée", symbole: "T", couleur: "#0369A1", forme: "point" },
+  point_rassemblement: { label: "Point de rassemblement", symbole: "R", couleur: "#D97706", forme: "point" },
+  point_libre: { label: "Annotation libre", symbole: "•", couleur: "#334155", forme: "point" },
+};
+
+function getAnnotationInfo(type: TypeAnnotationCarte) { return ANNOTATION_INFO[type]!; }
+
+function annotationIcon(type: TypeAnnotationCarte, angle = 0) {
+  const info = getAnnotationInfo(type);
+  return L.divIcon({
+    className: "",
+    html: `<div title="${info.label}" style="width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:${info.couleur};color:#fff;border:2px solid #fff;box-shadow:0 1px 5px #0006;font:bold 14px Arial;transform:rotate(${angle}deg)">${info.symbole}</div>`,
+    iconSize: [24, 24],
+    iconAnchor: [12, 12],
+  });
+}
+
+function MapFlyTo({ position, zoom }: { position: [number, number] | null; zoom?: number }) {
+  const map = useMap();
+  useEffect(() => {
+    if (position) map.flyTo(position, zoom ?? 17, { duration: 1 });
+  }, [map, position, zoom]);
+  return null;
+}
+
+function DrawHandler({
+  mode,
+  points,
+  setPoints,
+  impact,
+  annotationType,
+  onFinish,
+  onFinishAnnotation,
+}: {
+  mode: DrawMode;
+  points: [number, number][];
+  setPoints: (p: [number, number][]) => void;
+  impact: CodeImpact;
+  annotationType: TypeAnnotationCarte;
+  onFinish: (pts: [number, number][], type: "LineString" | "Polygon") => void;
+  onFinishAnnotation: (type: TypeAnnotationCarte, pts: [number, number][]) => void;
+}) {
+  useMapEvents({
+    click(e) {
+      if (mode === "select") return;
+      const pt: [number, number] = [e.latlng.lng, e.latlng.lat];
+      if (mode === "annotation" && getAnnotationInfo(annotationType).forme === "point") {
+        onFinishAnnotation(annotationType, [pt]);
+        return;
+      }
+      setPoints([...points, pt]);
+    },
+    dblclick(e) {
+      if (mode === "select" || points.length < 2) return;
+      e.originalEvent.preventDefault();
+      if (mode === "annotation") {
+        onFinishAnnotation(annotationType, points);
+        return;
+      }
+      const geoType = mode === "polygon" ? "Polygon" : "LineString";
+      let finalPts = [...points];
+      if (mode === "polygon" && finalPts.length >= 3) {
+        finalPts = [...finalPts, finalPts[0]!];
+      }
+      onFinish(finalPts, geoType);
+    },
+  });
+
+  const col = mode === "annotation" ? getAnnotationInfo(annotationType).couleur : couleur(impact);
+  const latLngs = points.map((p) => [p[1], p[0]] as [number, number]);
+
+  return (
+    <>
+      {points.length >= 2 && (mode === "line" || (mode === "annotation" && annotationType === "sens_course")) && (
+        <Polyline positions={latLngs} pathOptions={{ color: col, weight: 5, opacity: 0.8, dashArray: "8 6" }} />
+      )}
+      {points.length >= 3 && mode === "polygon" && (
+        <Polygon positions={latLngs} pathOptions={{ color: col, weight: 4, opacity: 0.8, fillColor: col, fillOpacity: 0.2, dashArray: "8 6" }} />
+      )}
+      {points.map((p, i) => (
+        <Marker key={i} position={[p[1], p[0]]} icon={vertexIcon(col)} />
+      ))}
+    </>
+  );
+}
+
+function distSq(a: number[], b: number[]): number {
+  return (a[0]! - b[0]!) ** 2 + (a[1]! - b[1]!) ** 2;
+}
+
+function orderMultiLineSegments(segments: number[][][]): number[][] {
+  if (segments.length <= 1) return segments[0] ?? [];
+  const used = new Array(segments.length).fill(false) as boolean[];
+  const ordered: number[][] = [...segments[0]!];
+  used[0] = true;
+
+  for (let step = 1; step < segments.length; step++) {
+    let bestIdx = -1;
+    let bestDist = Infinity;
+    let bestReverse = false;
+    const tail = ordered[ordered.length - 1]!;
+
+    for (let i = 0; i < segments.length; i++) {
+      if (used[i]) continue;
+      const seg = segments[i]!;
+      const dStart = distSq(tail, seg[0]!);
+      const dEnd = distSq(tail, seg[seg.length - 1]!);
+      if (dStart < bestDist) { bestDist = dStart; bestIdx = i; bestReverse = false; }
+      if (dEnd < bestDist) { bestDist = dEnd; bestIdx = i; bestReverse = true; }
+    }
+
+    if (bestIdx === -1) break;
+    used[bestIdx] = true;
+    const seg = bestReverse ? [...segments[bestIdx]!].reverse() : segments[bestIdx]!;
+    const skip = distSq(tail, seg[0]!) < 0.000001 ? 1 : 0;
+    ordered.push(...seg.slice(skip));
+  }
+
+  return ordered;
+}
+
+function extractLineCoords(geojson: NominatimResult["geojson"]): [number, number][] | null {
+  if (!geojson) return null;
+  if (geojson.type === "LineString") {
+    return (geojson.coordinates as number[][]).map((c) => [c[0]!, c[1]!] as [number, number]);
+  }
+  if (geojson.type === "MultiLineString") {
+    const lines = geojson.coordinates as number[][][];
+    if (lines.length === 0) return null;
+    const ordered = orderMultiLineSegments(lines);
+    return ordered.map((c) => [c[0]!, c[1]!] as [number, number]);
+  }
+  if (geojson.type === "Point") {
+    const c = geojson.coordinates as number[];
+    return [[c[0]!, c[1]!]];
+  }
+  return null;
+}
+
+async function fetchRuesProches(lng: number, lat: number, rueBloquee: string): Promise<AlerteAdjacente[]> {
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=17`);
+    const data = await res.json();
+    const rueName = data?.address?.road || data?.address?.pedestrian || "";
+    if (!rueName || rueName === rueBloquee) return [];
+    return [{ rue: rueName, sensUnique: false, direction: undefined, distance: 0 }];
+  } catch {
+    return [];
+  }
+}
+
+async function detectAlertesAsync(troncons: Troncon[]): Promise<AlerteAdjacente[]> {
+  const blocked = troncons.filter((t) =>
+    t.impact === "circulation_interdite" && t.coordonnees && t.coordonnees.length >= 2
+  );
+  if (blocked.length === 0) return [];
+
+  const alertes: AlerteAdjacente[] = [];
   const seen = new Set<string>();
 
   for (const t of blocked) {
