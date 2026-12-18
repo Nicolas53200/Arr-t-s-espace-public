@@ -32,10 +32,11 @@ interface Props {
   onAdd: (t: Troncon) => void;
   onRemove: (idx: number) => void;
   onUpdateImpact: (idx: number, impact: CodeImpact) => void;
+  onUpdateLabel?: (idx: number, label: string) => void;
   onUpdateCoords?: (idx: number, coords: [number, number][]) => void;
   centre?: [number, number];
   rueInitiale?: string;
-  voiesInitiales?: { nom: string; impact: CodeImpact; touteRue: boolean; debut: string; fin: string }[];
+  voiesInitiales?: { id: number; nom: string; impact: CodeImpact; touteRue: boolean; debut: string; fin: string }[];
   /** Code postal de la commune pour scoper la recherche de rues */
   communeCodePostal?: string;
   /** Nom de la commune pour les recherches */
@@ -400,6 +401,7 @@ async function tracerRueOverpass(
       method: "POST",
       body: `data=${encodeURIComponent(query)}`,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      signal: AbortSignal.timeout(18_000),
     });
     if (!resp.ok) return null;
     const data = await resp.json();
@@ -718,7 +720,7 @@ function AlertesPanel({ troncons }: { troncons: Troncon[] }) {
   );
 }
 
-export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact, onUpdateCoords, centre, rueInitiale, voiesInitiales, communeCodePostal, communeNom, annotations = [], onAddAnnotation, onRemoveAnnotation }: Props) {
+export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact, onUpdateLabel, onUpdateCoords, centre, rueInitiale, voiesInitiales, communeCodePostal, communeNom, annotations = [], onAddAnnotation, onRemoveAnnotation }: Props) {
   const [mode, setMode] = useState<DrawMode>("select");
   const [currentImpact, setCurrentImpact] = useState<CodeImpact>("circulation_interdite");
   const [annotationType, setAnnotationType] = useState<TypeAnnotationCarte>("passage_secours");
@@ -729,6 +731,10 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
   const [deviationLoading, setDeviationLoading] = useState(false);
   const [deviationError, setDeviationError] = useState("");
   const [communeCentre, setCommuneCentre] = useState<[number, number] | null>(null);
+  const [initialTraceProgress, setInitialTraceProgress] = useState<{ done: number; total: number } | null>(null);
+  const cancelledInitialTraces = useRef(new Set<string>());
+  const onAddRef = useRef(onAdd);
+  useEffect(() => { onAddRef.current = onAdd; }, [onAdd]);
 
   // Géocoder la commune pour centrer la carte si pas de centre_geo
   useEffect(() => {
@@ -807,80 +813,85 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
   }, [currentImpact, onAdd]);
 
   const initialTraceDone = useRef(false);
+  const voiesInitialesKey = JSON.stringify(voiesInitiales ?? []);
   useEffect(() => {
     if (initialTraceDone.current) return;
 
     const rues = voiesInitiales && voiesInitiales.length > 0
       ? voiesInitiales.filter((v) => v.nom.length >= 3)
       : rueInitiale && rueInitiale.length >= 3
-        ? [{ nom: rueInitiale, impact: "circulation_interdite" as CodeImpact, touteRue: true, debut: "", fin: "" }]
+        ? [{ id: 1, nom: rueInitiale, impact: "circulation_interdite" as CodeImpact, touteRue: true, debut: "", fin: "" }]
         : [];
 
     if (rues.length === 0) return;
     initialTraceDone.current = true;
 
     let cancelled = false;
+    const alreadyDrawn = new Set(troncons.filter((t) => t.coordonnees?.length).map((t) => (t.label ?? "").trim().toLocaleLowerCase("fr")));
+    const aGeocoder = rues.filter((rue) => !alreadyDrawn.has(rue.nom.trim().toLocaleLowerCase("fr")));
+    if (aGeocoder.length === 0) return;
+
+    for (const rue of aGeocoder) {
+      const voieId = `auto_init_${rue.id}`;
+      cancelledInitialTraces.current.delete(voieId);
+      onAddRef.current({ voie_id: voieId, impact: rue.impact, origine: "auto", label: rue.nom, segment_debut: rue.touteRue ? "" : rue.debut, segment_fin: rue.touteRue ? "" : rue.fin, geocodage_statut: "en_cours" });
+    }
+    setInitialTraceProgress({ done: 0, total: aGeocoder.length });
 
     (async () => {
-      for (let i = 0; i < rues.length; i++) {
-        if (cancelled) break;
-        const rue = rues[i]!;
-
-        // 1) Overpass — tracé complet
-        const overpass = await tracerRueOverpass(rue.nom, communeNom);
-        if (cancelled) break;
-
-        if (overpass) {
-          const allCoords: [number, number][] = overpass.segments.flat();
-          const t: Troncon = {
-            voie_id: `auto_${Date.now()}_${i}`,
-            impact: rue.impact,
-            origine: "auto",
-            coordonnees: allCoords,
-            geometrie_type: "LineString",
-            label: overpass.label,
-            segment_debut: rue.touteRue ? "" : rue.debut,
-            segment_fin: rue.touteRue ? "" : rue.fin,
-          };
-          onAdd(t);
-          if (i === 0) setSearchTarget([overpass.lat, overpass.lng]);
-          continue;
+      const sansTrace: { rue: typeof aGeocoder[number]; index: number }[] = [];
+      let nextIndex = 0;
+      let done = 0;
+      const workers = Array.from({ length: Math.min(3, aGeocoder.length) }, async () => {
+        while (!cancelled) {
+          const index = nextIndex++;
+          if (index >= aGeocoder.length) return;
+          const rue = aGeocoder[index]!;
+          const voieId = `auto_init_${rue.id}`;
+          const overpass = await tracerRueOverpass(rue.nom, communeNom);
+          if (cancelled) return;
+          if (cancelledInitialTraces.current.has(voieId)) { done++; setInitialTraceProgress({ done, total: aGeocoder.length }); continue; }
+          if (overpass) {
+            onAddRef.current({ voie_id: voieId, impact: rue.impact, origine: "auto", coordonnees: overpass.segments.flat(), geometrie_type: "LineString", label: overpass.label, segment_debut: rue.touteRue ? "" : rue.debut, segment_fin: rue.touteRue ? "" : rue.fin });
+            if (index === 0) setSearchTarget([overpass.lat, overpass.lng]);
+            done++;
+            setInitialTraceProgress({ done, total: aGeocoder.length });
+          } else sansTrace.push({ rue, index });
         }
+      });
+      await Promise.all(workers);
 
-        // 2) Nominatim fallback (avec délai rate-limit)
-        if (i > 0) await new Promise((r) => setTimeout(r, 1100));
+      // Nominatim sert de recours, une rue à la fois pour respecter sa limite d’usage.
+      for (let fallbackIndex = 0; fallbackIndex < sansTrace.length && !cancelled; fallbackIndex++) {
+        const { rue, index } = sansTrace[fallbackIndex]!;
+        const voieId = `auto_init_${rue.id}`;
+        if (fallbackIndex > 0) await new Promise((resolve) => setTimeout(resolve, 1100));
         if (cancelled) break;
-
+        if (cancelledInitialTraces.current.has(voieId)) { done++; setInitialTraceProgress({ done, total: aGeocoder.length }); continue; }
         try {
           const searchQuery = communeNom ? `${rue.nom}, ${communeNom}, France` : `${rue.nom}, France`;
-          const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&polygon_geojson=1&q=${encodeURIComponent(searchQuery)}`);
+          const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&polygon_geojson=1&q=${encodeURIComponent(searchQuery)}`, { signal: AbortSignal.timeout(10_000) });
           const data: NominatimResult[] = await resp.json();
           if (cancelled) break;
-          if (data[0]) {
-            const r = data[0];
-            const coords = extractLineCoords(r.geojson);
-            const label = r.display_name.split(",")[0] ?? rue.nom;
-            if (coords && coords.length >= 2) {
-              const t: Troncon = {
-                voie_id: `auto_${Date.now()}_${i}`,
-                impact: rue.impact,
-                origine: "auto",
-                coordonnees: coords,
-                geometrie_type: "LineString",
-                label,
-                segment_debut: rue.touteRue ? "" : rue.debut,
-                segment_fin: rue.touteRue ? "" : rue.fin,
-              };
-              onAdd(t);
-            }
-            if (i === 0) setSearchTarget([parseFloat(r.lat), parseFloat(r.lon)]);
+          const result = data[0];
+          const coords = result ? extractLineCoords(result.geojson) : null;
+          if (result && coords && coords.length >= 2) {
+            onAddRef.current({ voie_id: voieId, impact: rue.impact, origine: "auto", coordonnees: coords, geometrie_type: "LineString", label: result.display_name.split(",")[0] ?? rue.nom, segment_debut: rue.touteRue ? "" : rue.debut, segment_fin: rue.touteRue ? "" : rue.fin });
+          } else {
+            onAddRef.current({ voie_id: voieId, impact: rue.impact, origine: "auto", label: rue.nom, segment_debut: rue.touteRue ? "" : rue.debut, segment_fin: rue.touteRue ? "" : rue.fin, geocodage_statut: "a_tracer" });
           }
-        } catch { /* ignore */ }
+          if (index === 0 && result) setSearchTarget([parseFloat(result.lat), parseFloat(result.lon)]);
+        } catch {
+          onAddRef.current({ voie_id: voieId, impact: rue.impact, origine: "auto", label: rue.nom, segment_debut: rue.touteRue ? "" : rue.debut, segment_fin: rue.touteRue ? "" : rue.fin, geocodage_statut: "a_tracer" });
+        }
+        done++;
+        setInitialTraceProgress({ done, total: aGeocoder.length });
       }
+      if (!cancelled) setInitialTraceProgress(null);
     })();
 
     return () => { cancelled = true; };
-  }, [voiesInitiales, rueInitiale, onAdd, communeNom]);
+  }, [voiesInitialesKey, rueInitiale, communeNom]);
 
   const handleVertexDrag = useCallback((tIdx: number, ptIdx: number, lat: number, lng: number) => {
     if (!onUpdateCoords) return;
@@ -1242,8 +1253,12 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
         </div>
 
         <p style={{ fontSize: 10, textTransform: "uppercase", letterSpacing: "0.1em", color: "#6B6A60", margin: "0 0 8px" }}>
-          Traces ({troncons.filter((t) => t.coordonnees).length})
+          Voies ({troncons.length}) · Tracées ({troncons.filter((t) => t.coordonnees?.length).length})
         </p>
+
+        {initialTraceProgress && <p style={{ fontSize: 10, color: "#1E3A5F", margin: "0 0 8px" }}>
+          Recherche des tracés : {initialTraceProgress.done}/{initialTraceProgress.total}
+        </p>}
 
         {troncons.length === 0 && (
           <div style={{ padding: "16px 12px", background: "#F4F2EC", borderRadius: 7, textAlign: "center" }}>
@@ -1267,10 +1282,10 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
                 padding: "8px 10px", borderLeft: `3px solid ${col}`,
               }}>
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 4 }}>
-                  <span style={{ fontSize: 11, fontWeight: 500, color: editingIdx === idx ? "#2563EB" : "#1C1F1B", display: "flex", alignItems: "center", gap: 4 }}>
+                  <label style={{ flex: 1, minWidth: 0, fontSize: 11, fontWeight: 500, color: editingIdx === idx ? "#2563EB" : "#1C1F1B", display: "flex", alignItems: "center", gap: 4 }}>
                     <span style={{ width: 8, height: 8, borderRadius: "50%", background: col, flexShrink: 0 }} />
-                    {t.label || t.voie_id}
-                  </span>
+                    <input type="text" aria-label={`Nom de la voie ${idx + 1}`} value={t.label || t.voie_id} onChange={(event) => onUpdateLabel?.(idx, event.target.value)} readOnly={!onUpdateLabel} style={{ minWidth: 0, width: "100%", border: 0, outline: "none", padding: 0, background: "transparent", color: "inherit", font: "inherit" }} />
+                  </label>
                   <div style={{ display: "flex", gap: 3 }}>
                     {isGeo && onUpdateCoords && (
                       <button
@@ -1288,11 +1303,14 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
                         <Pencil size={9} /> {editingIdx === idx ? "OK" : "Editer"}
                       </button>
                     )}
-                    <button onClick={() => { if (editingIdx === idx) setEditingIdx(null); onRemove(idx); }} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#A6A399" }}>
+                    <button onClick={() => { if (editingIdx === idx) setEditingIdx(null); if (t.voie_id.startsWith("auto_init_")) cancelledInitialTraces.current.add(t.voie_id); onRemove(idx); }} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#A6A399" }}>
                       <Trash2 size={12} />
                     </button>
                   </div>
                 </div>
+                {!isGeo && <p style={{ fontSize: 9, color: t.geocodage_statut === "a_tracer" ? "#A16207" : "#6B6A60", margin: "0 0 4px" }}>
+                  {t.geocodage_statut === "en_cours" ? "Recherche du tracé…" : "À tracer manuellement sur la carte"}
+                </p>}
                 {isGeo && (
                   <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 3 }}>
                     <span style={{ fontSize: 9, color: "#6B6A60", display: "flex", alignItems: "center", gap: 3 }}>
