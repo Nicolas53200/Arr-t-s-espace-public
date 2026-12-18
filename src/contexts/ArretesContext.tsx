@@ -68,7 +68,7 @@ interface ArretesContextValue {
   actifs: Arrete[];
   historique: Arrete[];
   dispatch: React.Dispatch<ArretesAction>;
-  persister: (action: ArretesAction) => Promise<boolean>;
+  persister: (action: ArretesAction) => Promise<{ success: boolean; error?: string }>;
   loading: boolean;
   error: string | null;
   recharger: () => void;
@@ -128,9 +128,16 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
     }
   }, [shouldUseMock, isAuthenticated]);
 
-  const persister = useCallback(async (action: ArretesAction): Promise<boolean> => {
-    dispatchReducer(action);
-    if (shouldUseMock || !isAuthenticated || action.type === "SET_ALL") return true;
+  const persister = useCallback(async (action: ArretesAction): Promise<{ success: boolean; error?: string }> => {
+    if (action.type === "SET_ALL" || shouldUseMock) {
+      dispatchReducer(action);
+      return { success: true };
+    }
+    if (!isAuthenticated) {
+      const message = "Session expirée : reconnectez-vous avant d’enregistrer.";
+      setError(message);
+      return { success: false, error: message };
+    }
     const operation = action.type === "ADD"
       ? ArretesService.creer(action.arrete)
       : action.type === "UPDATE" && action.updates.statut === "abroge"
@@ -143,21 +150,21 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
       if (response.success && response.data) {
         const canonical = response.data;
         if (action.type === "ADD") {
-          dispatchReducer({ type: "UPDATE", id: action.arrete.id, updates: canonical });
+          dispatchReducer({ type: "ADD", arrete: canonical });
         } else {
           dispatchReducer({ type: "UPDATE", id: action.id, updates: canonical });
         }
         setError(null);
-        return true;
+        return { success: true };
       } else {
-        await chargerDepuisApi();
-        setError(response.error ?? "L'enregistrement dans la base a échoué.");
-        return false;
+        const message = response.error ?? "Le serveur a refusé l’enregistrement.";
+        setError(message);
+        return { success: false, error: message };
       }
     } catch (err) {
-      await chargerDepuisApi();
-      setError(err instanceof Error ? err.message : "L'enregistrement dans la base a échoué.");
-      return false;
+      const message = err instanceof Error ? err.message : "Erreur de connexion au serveur.";
+      setError(message);
+      return { success: false, error: message };
     }
   }, [shouldUseMock, isAuthenticated, chargerDepuisApi]);
 
