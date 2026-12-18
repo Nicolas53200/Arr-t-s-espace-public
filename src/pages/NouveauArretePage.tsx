@@ -1269,14 +1269,20 @@ export default function NouveauArretePage() {
             onAddAnnotation={(annotation) => setAnnotationsCarte((prev) => [...prev, annotation])}
             onRemoveAnnotation={(annotationId) => setAnnotationsCarte((prev) => prev.filter((annotation) => annotation.id !== annotationId))}
             rueInitiale=""
-            voiesInitiales={voiesDeclarees.filter((v) => v.nom.length >= 3).map((v) => ({ nom: v.nom, impact: v.impact, touteRue: v.touteRue, debut: v.debut, fin: v.fin }))}
+            voiesInitiales={voiesDeclarees.filter((v) => v.nom.length >= 3).map((v) => ({ id: v.id, nom: v.nom, impact: v.impact, touteRue: v.touteRue, debut: v.debut, fin: v.fin }))}
             centre={tenant.centre_geo}
             communeCodePostal={tenant.code_postal}
             communeNom={tenant.nom.replace(/^Ville de /i, "")}
             onAdd={(t) => {
-              setPhases((prev) => prev.map((ph, i) =>
-                i !== phaseActive ? ph : { ...ph, troncons: [...ph.troncons, t] }
-              ));
+              setPhases((prev) => prev.map((ph, i) => {
+                if (i !== phaseActive) return ph;
+                const existingIndex = ph.troncons.findIndex((current) => current.voie_id === t.voie_id);
+                if (existingIndex < 0) return { ...ph, troncons: [...ph.troncons, t] };
+                const existing = ph.troncons[existingIndex]!;
+                return { ...ph, troncons: ph.troncons.map((current, j) => j === existingIndex
+                  ? { ...t, label: existing.label || t.label, impact: existing.impact, segment_debut: existing.segment_debut, segment_fin: existing.segment_fin }
+                  : current) };
+              }));
             }}
             onRemove={(idx) => {
               setPhases((prev) => prev.map((ph, i) =>
@@ -1286,6 +1292,11 @@ export default function NouveauArretePage() {
             onUpdateImpact={(idx, impact) => {
               setPhases((prev) => prev.map((ph, i) =>
                 i !== phaseActive ? ph : { ...ph, troncons: ph.troncons.map((t, j) => j === idx ? { ...t, impact } : t) }
+              ));
+            }}
+            onUpdateLabel={(idx, label) => {
+              setPhases((prev) => prev.map((ph, i) =>
+                i !== phaseActive ? ph : { ...ph, troncons: ph.troncons.map((t, j) => j === idx ? { ...t, label } : t) }
               ));
             }}
             onUpdateCoords={(idx, coords) => {
