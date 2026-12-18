@@ -1,5 +1,5 @@
 import { useNavigate } from "react-router-dom";
-import { Plus, CheckCircle2, Map, History, Archive, Shield, Clock, ChevronRight, Globe, ExternalLink, Scale, BookOpen } from "lucide-react";
+import { Plus, CheckCircle2, Map, History, Archive, Shield, Clock, ChevronRight, Globe, ExternalLink, Scale, BookOpen, FileText } from "lucide-react";
 import { useArretes } from "@/contexts/ArretesContext";
 import { useReferences } from "@/contexts/ReferencesContext";
 import { useToast } from "@/contexts/ToastContext";
@@ -15,12 +15,13 @@ import LoadingSpinner from "@/components/common/LoadingSpinner";
 
 export default function AccueilPage() {
   const navigate = useNavigate();
-  const { actifs, historique, dispatch, loading, error } = useArretes();
+  const { arretes, actifs, historique, dispatch, loading, error } = useArretes();
   const { references } = useReferences();
   const toast = useToast();
   const [modalAction, setModalAction] = useState<{ type: string; arrete: Arrete } | null>(null);
   const [nextIdx, setNextIdx] = useState(156);
   const isMobile = useMediaQuery("(max-width: 768px)");
+  const brouillons = arretes.filter((arrete) => arrete.statut === "brouillon");
 
   function abrogerArrete(a: Arrete, motif: string) {
     const n = genNum("ABR", nextIdx);
@@ -54,6 +55,7 @@ export default function AccueilPage() {
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", marginBottom: 40 }}>
         <button className="btn-primary" onClick={() => navigate("/nouveau")} style={{ padding: "11px 22px", fontSize: 14 }}><Plus size={16} />Nouvel arrêté</button>
         <button className="btn-secondary" onClick={() => navigate("/actifs")} style={{ padding: "11px 22px", fontSize: 14 }}><CheckCircle2 size={16} />Arrêtés actifs{actifs.length > 0 && <span style={{ background: "#1E3A5F", color: "#fff", borderRadius: 10, fontSize: 11, padding: "1px 7px" }}>{actifs.length}</span>}</button>
+        <button className="btn-secondary" onClick={() => navigate("/actifs?statut=brouillon")} style={{ padding: "11px 22px", fontSize: 14 }}><FileText size={16} />Brouillons{brouillons.length > 0 && <span style={{ background: "#92400E", color: "#fff", borderRadius: 10, fontSize: 11, padding: "1px 7px" }}>{brouillons.length}</span>}</button>
         <button className="btn-secondary" onClick={() => navigate("/carte")} style={{ padding: "11px 22px", fontSize: 14 }}><Map size={16} />Carte &amp; calendrier</button>
         <button className="btn-ghost" onClick={() => navigate("/historique")} style={{ padding: "11px 22px", fontSize: 14 }}><History size={16} />Historique</button>
       </div>
