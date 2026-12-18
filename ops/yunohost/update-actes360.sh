@@ -36,7 +36,7 @@ git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" fetch --depth 1 origin "${SOU
 git -c safe.directory="${APP_DIR}" -C "${APP_DIR}" checkout -B "${SOURCE_BRANCH}" FETCH_HEAD
 chown -R "${APP_NAME}:${APP_NAME}" "${APP_DIR}"
 runuser -u "${APP_NAME}" -- env PATH="${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" npm --prefix "${APP_DIR}" ci
-runuser -u "${APP_NAME}" -- env PATH="${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" npm --prefix "${APP_DIR}" run build
+runuser -u "${APP_NAME}" -- env PATH="${NODE_BIN_DIR}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/bin" VITE_USE_MOCK=false VITE_API_URL=/api npm --prefix "${APP_DIR}" run build
 systemctl restart actes360.service
 
 for attempt in {1..30}; do
