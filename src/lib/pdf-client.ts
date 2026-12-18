@@ -82,29 +82,74 @@ function buildAnnexeHtml(arrete: Arrete): string {
   if (traces.length === 0 && annotations.length === 0) return "";
 
   const coordinates = [...traces.flatMap((t) => t.coordonnees ?? []), ...annotations.flatMap((a) => a.coordonnees)];
-  const cosLat = Math.cos((coordinates.reduce((sum, p) => sum + p[1], 0) / coordinates.length * Math.PI) / 180);
-  const projected = coordinates.map(([lng, lat]) => [lng * cosLat, -lat] as [number, number]);
-  const minX = Math.min(...projected.map((p) => p[0]));
-  const maxX = Math.max(...projected.map((p) => p[0]));
-  const minY = Math.min(...projected.map((p) => p[1]));
-  const maxY = Math.max(...projected.map((p) => p[1]));
-  const pad = 36;
-  const scale = Math.min(728 / Math.max(maxX - minX, 0.00005), 448 / Math.max(maxY - minY, 0.00005));
-  const x = (lng: number) => pad + (lng * cosLat - minX) * scale + (728 - (maxX - minX) * scale) / 2;
-  const y = (lat: number) => pad + (-lat - minY) * scale + (448 - (maxY - minY) * scale) / 2;
+  // Use the same IGN WMTS road map and Web Mercator projection as the server PDF.
+  // Keep the affected geometry to about 60% of the panel so the surrounding streets
+  // and the location within the town remain visible in the printed annex.
+  const tileSize = 256;
+  const mapBox = { x: 8, y: 8, width: 784, height: 504 };
+  const mercator = (lng: number, lat: number, zoom: number): [number, number] => {
+    const world = tileSize * 2 ** zoom;
+    const safeLat = Math.max(-85.05112878, Math.min(85.05112878, lat));
+    const sinLat = Math.sin(safeLat * Math.PI / 180);
+    return [world * (lng + 180) / 360, world * (0.5 - Math.log((1 + sinLat) / (1 - sinLat)) / (4 * Math.PI))];
+  };
+  const maxZoom = 19;
+  const atMaxZoom = coordinates.map(([lng, lat]) => mercator(lng, lat, maxZoom));
+  const spanXAtMax = Math.max(...atMaxZoom.map((p) => p[0])) - Math.min(...atMaxZoom.map((p) => p[0]));
+  const spanYAtMax = Math.max(...atMaxZoom.map((p) => p[1])) - Math.min(...atMaxZoom.map((p) => p[1]));
+  const zoomForContext = Math.floor(maxZoom + Math.log2(Math.min(
+    mapBox.width * 0.6 / Math.max(spanXAtMax, 1),
+    mapBox.height * 0.6 / Math.max(spanYAtMax, 1),
+  )));
+  let zoom = Math.max(2, Math.min(maxZoom, zoomForContext));
+  let projected = coordinates.map(([lng, lat]) => mercator(lng, lat, zoom));
+  let tileCount = (points: [number, number][]) =>
+    (Math.floor(Math.max(...points.map((p) => p[0])) / tileSize) - Math.floor(Math.min(...points.map((p) => p[0])) / tileSize) + 1) *
+    (Math.floor(Math.max(...points.map((p) => p[1])) / tileSize) - Math.floor(Math.min(...points.map((p) => p[1])) / tileSize) + 1);
+  while (zoom > 2 && tileCount(projected) > 16) {
+    zoom--;
+    projected = coordinates.map(([lng, lat]) => mercator(lng, lat, zoom));
+  }
+  const centerX = (Math.min(...projected.map((p) => p[0])) + Math.max(...projected.map((p) => p[0]))) / 2;
+  const centerY = (Math.min(...projected.map((p) => p[1])) + Math.max(...projected.map((p) => p[1]))) / 2;
+  const viewWidth = Math.max((Math.max(...projected.map((p) => p[0])) - Math.min(...projected.map((p) => p[0]))) / 0.6, 48);
+  const viewHeight = Math.max((Math.max(...projected.map((p) => p[1])) - Math.min(...projected.map((p) => p[1]))) / 0.6, 48);
+  const viewAspect = mapBox.width / mapBox.height;
+  const boundsWidth = Math.max(viewWidth, viewHeight * viewAspect);
+  const boundsHeight = boundsWidth / viewAspect;
+  const minX = centerX - boundsWidth / 2;
+  const maxX = centerX + boundsWidth / 2;
+  const minY = centerY - boundsHeight / 2;
+  const maxY = centerY + boundsHeight / 2;
+  const scale = mapBox.width / boundsWidth;
+  const x = (lng: number, lat: number) => mapBox.x + (mercator(lng, lat, zoom)[0] - minX) * scale;
+  const y = (lng: number, lat: number) => mapBox.y + (mercator(lng, lat, zoom)[1] - minY) * scale;
+  const firstTileX = Math.floor(minX / tileSize);
+  const lastTileX = Math.floor(maxX / tileSize);
+  const firstTileY = Math.floor(minY / tileSize);
+  const lastTileY = Math.floor(maxY / tileSize);
+  const mapTiles: string[] = [];
+  for (let tileY = firstTileY; tileY <= lastTileY; tileY++) {
+    for (let tileX = firstTileX; tileX <= lastTileX; tileX++) {
+      const tileLeft = mapBox.x + (tileX * tileSize - minX) * scale;
+      const tileTop = mapBox.y + (tileY * tileSize - minY) * scale;
+      const url = `https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=GEOGRAPHICALGRIDSYSTEMS.PLANIGNV2&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX=${zoom}&TILEROW=${tileY}&TILECOL=${tileX}&FORMAT=image/png`;
+      mapTiles.push(`<image href="${url}" x="${tileLeft.toFixed(2)}" y="${tileTop.toFixed(2)}" width="${(tileSize * scale).toFixed(2)}" height="${(tileSize * scale).toFixed(2)}" preserveAspectRatio="none"/>`);
+    }
+  }
   const colors: Record<string, string> = {
     circulation_interdite: "#B91C1C", stationnement_interdit: "#D9730D", deviation: "#7C3AED",
     zone_reservee: "#0369A1", passage_maintenu: "#2F6B4F", alternat: "#92400E",
   };
   const traceSvg = traces.map((trace) => {
     const points = trace.coordonnees ?? [];
-    const d = points.map(([lng, lat], index) => `${index === 0 ? "M" : "L"} ${x(lng).toFixed(1)} ${y(lat).toFixed(1)}`).join(" ");
+    const d = points.map(([lng, lat], index) => `${index === 0 ? "M" : "L"} ${x(lng, lat).toFixed(1)} ${y(lng, lat).toFixed(1)}`).join(" ");
     const color = colors[trace.impact] ?? "#475569";
     const shape = trace.geometrie_type === "Polygon"
       ? `<path d="${d} Z" fill="${color}" fill-opacity="0.2" stroke="${color}" stroke-width="3"/>`
       : `<path d="${d}" fill="none" stroke="white" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><path d="${d}" fill="none" stroke="${color}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`;
     const middle = points[Math.floor((points.length - 1) / 2)]!;
-    return `${shape}<text x="${x(middle[0]) + 5}" y="${y(middle[1]) - 8}" font-size="12" font-weight="bold" fill="#1C1F1B">${escapeHtml(trace.label || trace.voie_id)}</text>`;
+    return `${shape}<text x="${x(middle[0], middle[1]) + 7}" y="${y(middle[0], middle[1]) - 10}" font-family="Arial,sans-serif" font-size="13" font-weight="bold" fill="#17212B" stroke="white" stroke-width="4" paint-order="stroke">${escapeHtml(trace.label || trace.voie_id)}</text>`;
   }).join("");
   const symbols: Record<string, { label: string; symbol: string; color: string }> = {
     sens_course: { label: "Sens de course", symbol: "➤", color: "#7C3AED" },
@@ -116,24 +161,26 @@ function buildAnnexeHtml(arrete: Arrete): string {
   const annotationSvg = annotations.map((annotation) => {
     const style = symbols[annotation.type] ?? symbols.point_libre!;
     if (annotation.type === "sens_course") {
-      const d = annotation.coordonnees.map(([lng, lat], index) => `${index === 0 ? "M" : "L"} ${x(lng).toFixed(1)} ${y(lat).toFixed(1)}`).join(" ");
+      const d = annotation.coordonnees.map(([lng, lat], index) => `${index === 0 ? "M" : "L"} ${x(lng, lat).toFixed(1)} ${y(lng, lat).toFixed(1)}`).join(" ");
       const [lng, lat] = annotation.coordonnees[annotation.coordonnees.length - 1]!;
-      return `<path d="${d}" fill="none" stroke="${style.color}" stroke-width="5" stroke-dasharray="9 5" marker-end="url(#arrow)"/><text x="${x(lng) + 8}" y="${y(lat) - 8}" font-size="11" fill="${style.color}">${escapeHtml(annotation.label || style.label)}</text>`;
+      return `<path d="${d}" fill="none" stroke="${style.color}" stroke-width="5" stroke-dasharray="9 5" marker-end="url(#arrow)"/><text x="${x(lng, lat) + 8}" y="${y(lng, lat) - 8}" font-family="Arial,sans-serif" font-size="12" font-weight="bold" fill="${style.color}" stroke="white" stroke-width="4" paint-order="stroke">${escapeHtml(annotation.label || style.label)}</text>`;
     }
     const [lng, lat] = annotation.coordonnees[0]!;
-    return `<circle cx="${x(lng)}" cy="${y(lat)}" r="13" fill="${style.color}" stroke="white" stroke-width="2"/><text x="${x(lng)}" y="${y(lat) + 4}" text-anchor="middle" font-size="12" font-weight="bold" fill="white">${style.symbol}</text><text x="${x(lng) + 17}" y="${y(lat) + 4}" font-size="11" fill="#1C1F1B">${escapeHtml(annotation.label || style.label)}</text>`;
+    return `<circle cx="${x(lng, lat)}" cy="${y(lng, lat)}" r="13" fill="${style.color}" stroke="white" stroke-width="2"/><text x="${x(lng, lat)}" y="${y(lng, lat) + 4}" text-anchor="middle" font-size="12" font-weight="bold" fill="white">${style.symbol}</text><text x="${x(lng, lat) + 17}" y="${y(lng, lat) + 4}" font-family="Arial,sans-serif" font-size="12" font-weight="bold" fill="#17212B" stroke="white" stroke-width="4" paint-order="stroke">${escapeHtml(annotation.label || style.label)}</text>`;
   }).join("");
   return `<section class="annexe-plan">
     <h2>ANNEXE — PLAN DES VOIES ET ZONES CONCERNÉES</h2>
     <p>${escapeHtml(arrete.commune ?? "Commune")} — ${escapeHtml(arrete.titre)}</p>
-    <svg viewBox="0 0 800 520" role="img" aria-label="Plan schématique des voies concernées">
-      <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7C3AED"/></marker></defs>
+    <svg viewBox="0 0 800 520" role="img" aria-label="Plan cartographique des voies concernées">
+      <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0,0 L0,6 L9,3 z" fill="#7C3AED"/></marker><clipPath id="mapClip"><rect x="1" y="1" width="798" height="518" rx="8"/></clipPath></defs>
       <rect x="1" y="1" width="798" height="518" rx="8" fill="#F7F8F5" stroke="#D8D5C8"/>
-      ${traceSvg}${annotationSvg}
+      <g clip-path="url(#mapClip)">${mapTiles.join("")}${traceSvg}${annotationSvg}</g>
+      <rect x="1" y="1" width="798" height="518" rx="8" fill="none" stroke="#D8D5C8"/>
       <text x="768" y="34" text-anchor="middle" font-size="18" font-weight="bold" fill="#1E3A5F">N</text>
       <path d="M768 42 L760 62 L768 56 L776 62 Z" fill="#1E3A5F"/>
+      <text x="16" y="502" font-family="Arial,sans-serif" font-size="9" fill="#334155" stroke="white" stroke-width="3" paint-order="stroke">Fond cartographique : © IGN – Géoplateforme</text>
     </svg>
-    <p class="annexe-note">Plan schématique établi à partir des tracés saisis dans l’application. Vérifier la lisibilité et la concordance avec le terrain avant signature.</p>
+    <p class="annexe-note">Fond cartographique IGN et tracés saisis dans l’application. Vérifier la lisibilité et la concordance avec le terrain avant signature.</p>
   </section>`;
 }
 
