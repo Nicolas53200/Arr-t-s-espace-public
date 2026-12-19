@@ -57,7 +57,7 @@ const REGLES_TITRE: RegleValidation[] = [
 export default function NouveauArretePage() {
   const navigate = useNavigate();
   const { id } = useParams<{ id: string }>();
-  const { arretes, dispatch, persister } = useArretes();
+  const { arretes, persister } = useArretes();
   const { references } = useReferences();
   const { tenant } = useTenant();
   const toast = useToast();
@@ -201,6 +201,7 @@ export default function NouveauArretePage() {
   /* ---- Guard "modifications non sauvegardees" ---- */
   const [sauvegarde, setSauvegarde] = useState(false);
   const [enregistrementBrouillon, setEnregistrementBrouillon] = useState(false);
+  const [enregistrementPublication, setEnregistrementPublication] = useState(false);
   const formulaireDirty = useMemo(() => {
     if (publie || sauvegarde) return false;
     if (etape === 0) return false; // pas encore de saisie
@@ -527,7 +528,7 @@ export default function NouveauArretePage() {
     if (arreteExistant) {
       const saved = await persister({ type: "UPDATE", id: arreteExistant.id, updates: { titre: titreArrete || arreteExistant.titre, statut: "brouillon", date_debut: phases[0]?.date_debut || "", date_fin: phases[phases.length - 1]?.date_fin || "", voies: tv, troncons: tronconsFlatMap, commune: communeChoisie?.nom ?? "", commune_id: communeId, recurrence, signature, pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined, ...donneesJuridiques } });
       if (!saved.success) { toast.error(`Brouillon non enregistré : ${saved.error ?? "erreur inconnue"}`); return; }
-      logAction("modification", "arrete", arreteExistant.id, `Sauvegarde brouillon — ${arreteExistant.numero}`, { statut: "brouillon" });
+      logAction("modification", "arrete", arreteExistant.id, `Sauvegarde — ${arreteExistant.numero}`, { statut: arreteExistant.statut });
     } else {
       const arreteId = `a${Date.now()}`;
       const nouvel: Arrete = { id: arreteId, numero: num, type_code: typeArrete!.code, type_label: typeArrete!.label, titre: titreArrete || typeArrete!.label, statut: "brouillon", cree_par: nomAuteur, date_creation: AUJOURD_HUI.toISOString().split("T")[0]!, date_debut: phases[0]?.date_debut || "", date_fin: phases[phases.length - 1]?.date_fin || "", commune: communeChoisie?.nom ?? "", commune_id: communeId, voies: tv, troncons: tronconsFlatMap, versions: [], arrete_abrogation: null, recurrence, signature, pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined, ...donneesJuridiques };
@@ -536,14 +537,17 @@ export default function NouveauArretePage() {
       logAction("creation", "arrete", arreteId, `Brouillon créé — ${num} — ${titreArrete || typeArrete!.label}`, { statut: "brouillon" });
     }
     setSauvegarde(true);
-    toast.success("Brouillon enregistre");
-    navigate("/");
+    toast.success(arreteExistant ? "Modifications enregistrées" : "Brouillon enregistré");
+    navigate(arreteExistant ? "/actifs" : "/actifs?statut=brouillon");
     } finally {
       setEnregistrementBrouillon(false);
     }
   }
 
-  function publierArrete() {
+  async function publierArrete() {
+    if (enregistrementPublication) return;
+    setEnregistrementPublication(true);
+    try {
     const num = genNum(typeArrete!.suffixe, nextIdx);
     const tv = [...new Set(phases.flatMap((ph) => ph.troncons.map((t) => t.label || VOIES.find((v) => v.id === t.voie_id)?.nom || t.voie_id)))];
     const tronconsFlatMap = phases.flatMap((ph) => ph.troncons);
@@ -565,13 +569,21 @@ export default function NouveauArretePage() {
     const nomAuteur = user?.nom ?? "Agent";
     if (arreteExistant) {
       const h = { version: (arreteExistant.versions.length) + 1, date: AUJOURD_HUI.toISOString().split("T")[0]!, auteur: nomAuteur, motif: motifModification || "Modification", titre: arreteExistant.titre };
-      dispatch({ type: "UPDATE", id: arreteExistant.id, updates: { titre: titreArrete || arreteExistant.titre, statut: "modifie", voies: tv, troncons: tronconsFlatMap, versions: [h, ...arreteExistant.versions], commune: communeChoisie?.nom ?? "", commune_id: communeId, recurrence, signature, pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined, ...donneesJuridiques } });
+      const saved = await persister({ type: "UPDATE", id: arreteExistant.id, updates: { titre: titreArrete || arreteExistant.titre, statut: arreteExistant.statut === "brouillon" ? "brouillon" : "modifie", voies: tv, troncons: tronconsFlatMap, versions: [h, ...arreteExistant.versions], commune: communeChoisie?.nom ?? "", commune_id: communeId, recurrence, signature, pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined, ...donneesJuridiques } });
+      if (!saved.success) {
+        toast.error(`Modifications non enregistrées : ${saved.error ?? "erreur inconnue"}`);
+        return;
+      }
       setDernierArrete({ numero: arreteExistant.numero, mode: "modifie", titre: titreArrete });
       logAction("modification", "arrete", arreteExistant.id, `Modification de l'arrêté ${arreteExistant.numero} — ${titreArrete || arreteExistant.titre}`, { motif: motifModification || "Modification" });
     } else {
       const arreteId = `a${Date.now()}`;
       const nouvel: Arrete = { id: arreteId, numero: num, type_code: typeArrete!.code, type_label: typeArrete!.label, titre: titreArrete || typeArrete!.label, statut: "publie", cree_par: nomAuteur, date_creation: AUJOURD_HUI.toISOString().split("T")[0]!, date_debut: phases[0]?.date_debut || "", date_fin: phases[phases.length - 1]?.date_fin || "", commune: communeChoisie?.nom ?? "", commune_id: communeId, voies: tv, troncons: tronconsFlatMap, versions: [], arrete_abrogation: null, recurrence, signature, pieces_jointes: piecesJointes.length > 0 ? piecesJointes : undefined, ...donneesJuridiques };
-      dispatch({ type: "ADD", arrete: nouvel });
+      const saved = await persister({ type: "ADD", arrete: nouvel });
+      if (!saved.success) {
+        toast.error(`Arrêté non enregistré : ${saved.error ?? "erreur inconnue"}`);
+        return;
+      }
       setDernierArrete({ numero: num, mode: "cree", titre: titreArrete || typeArrete!.label });
       logAction("creation", "arrete", arreteId, `Création de l'arrêté ${num} — ${titreArrete || typeArrete!.label}`);
     }
@@ -598,6 +610,9 @@ export default function NouveauArretePage() {
     setPublie(true);
     setSauvegarde(true);
     toast.success("Arrete publie avec succes");
+    } finally {
+      setEnregistrementPublication(false);
+    }
   }
 
   return (
@@ -1519,10 +1534,10 @@ export default function NouveauArretePage() {
               }} style={{ fontSize: 12 }}><FileText size={12} />Apercu PDF</button>
               <button
                 onClick={publierArrete}
-                disabled={!etape1Valide || !etape2Valide}
+                disabled={!etape1Valide || !etape2Valide || enregistrementPublication}
                 style={{ display: "inline-flex", alignItems: "center", gap: 5, padding: "9px 20px", borderRadius: 6, fontSize: 12, fontWeight: 600, border: "none", cursor: (etape1Valide && etape2Valide) ? "pointer" : "not-allowed", background: (etape1Valide && etape2Valide) ? (arreteExistant ? "#1E3A5F" : "#2F6B4F") : "#D8D5C8", color: "#FAFAF7", fontFamily: "'IBM Plex Sans',sans-serif" }}
               >
-                {arreteExistant ? <><RefreshCw size={12} />Enregistrer</> : <><Check size={12} />Publier</>}
+                {enregistrementPublication ? "Enregistrement…" : arreteExistant ? <><RefreshCw size={12} />Enregistrer</> : <><Check size={12} />Publier</>}
               </button>
             </div>
           </div>
