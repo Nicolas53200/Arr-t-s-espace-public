@@ -13,7 +13,7 @@
  * Debounce de 800ms après la dernière frappe.
  */
 import { useEffect, useRef, useState, useMemo, Fragment } from "react";
-import { MapContainer, TileLayer, Polyline, CircleMarker, Popup, useMap, useMapEvents } from "react-leaflet";
+import { MapContainer, TileLayer, Polyline, Polygon, CircleMarker, Popup, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import { FOND_CARTE_ATTRIBUTION, FOND_CARTE_URL } from "@/config/map";
 import { TYPES_IMPACT } from "@/data/types-impact";
@@ -34,14 +34,19 @@ interface Props {
   centre?: [number, number];
   communeCodePostal?: string;
   communeNom?: string;
-  voies: { nom: string; impact: CodeImpact }[];
+  voies: { nom: string; impact: CodeImpact; coordonnees?: [number, number][]; geometrie_type?: "LineString" | "Polygon" }[];
   onVoieIdentifiee?: (nom: string) => void;
+  onTraceVoie?: (trace: { nom: string; points: [number, number][]; geometrie_type: "LineString" | "Polygon" }) => void;
 }
 
-function ClicCarte({ actif, onClick }: { actif: boolean; onClick: (lat: number, lng: number) => void }) {
-  useMapEvents({ click: (event) => { if (actif) onClick(event.latlng.lat, event.latlng.lng); } });
+type OutilApercu = "identifier" | "portion" | "zone" | null;
+
+function ClicCarte({ outil, onClick }: { outil: OutilApercu; onClick: (lat: number, lng: number) => void }) {
+  useMapEvents({ click: (event) => { if (outil) onClick(event.latlng.lat, event.latlng.lng); } });
   return null;
 }
+
+
 
 const IMPACT_COULEURS: Record<string, string> = {};
 for (const t of TYPES_IMPACT) IMPACT_COULEURS[t.code] = t.couleur;
@@ -339,15 +344,17 @@ async function geocoderApiAdresse(
 
 /* ─── Composant principal ─── */
 
-export default function CarteApercu({ centre, communeCodePostal, communeNom, voies, onVoieIdentifiee }: Props) {
+export default function CarteApercu({ centre, communeCodePostal, communeNom, voies, onVoieIdentifiee, onTraceVoie }: Props) {
   const [localisees, setLocalisees] = useState<VoieLocalisee[]>([]);
   const [enChargement, setEnChargement] = useState(false);
-  const [modeIdentification, setModeIdentification] = useState(false);
+  const [outil, setOutil] = useState<OutilApercu>(null);
+  const [pointsTrace, setPointsTrace] = useState<[number, number][]>([]);
+  const [nomTrace, setNomTrace] = useState("");
+  const [tracageTermine, setTracageTermine] = useState(false);
   const [identification, setIdentification] = useState<{ lat: number; lng: number; nom?: string; message?: string; chargement: boolean } | null>(null);
   const cacheRef = useRef<Map<string, GeoResult>>(new Map());
 
-  async function identifierAuPoint(lat: number, lng: number) {
-    setIdentification({ lat, lng, chargement: true });
+  async function rechercherNomVoie(lat: number, lng: number): Promise<{ nom?: string; message?: string }> {
     try {
       const url = new URL("https://api-adresse.data.gouv.fr/reverse/");
       url.search = new URLSearchParams({ lon: String(lng), lat: String(lat), limit: "1" }).toString();
@@ -355,7 +362,7 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
       if (response.ok) {
         const data = await response.json() as { features?: { properties?: { name?: string } }[] };
         const nom = data.features?.[0]?.properties?.name?.trim();
-        if (nom) { setIdentification({ lat, lng, nom, chargement: false }); return; }
+        if (nom) return { nom };
       }
     } catch { /* Repli sur OpenStreetMap si la BAN ne répond pas. */ }
     try {
@@ -365,19 +372,53 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
         const data = await response.json() as { address?: Record<string, string> };
         const address = data.address ?? {};
         const nom = address.road || address.pedestrian || address.path || address.cycleway || address.footway || address.residential || address.service || address.track;
-        if (nom) { setIdentification({ lat, lng, nom, chargement: false }); return; }
+        if (nom) return { nom };
       }
     } catch { /* Le service de géocodage est indisponible. */ }
-    setIdentification({ lat, lng, message: "Aucun nom de voie trouvé ici. Essayez un point plus proche de la rue ou saisissez son nom manuellement.", chargement: false });
+    return { message: "Aucun nom de voie trouvé ici. Essayez un point plus proche de la rue ou saisissez son nom manuellement." };
+  }
+
+  async function identifierAuPoint(lat: number, lng: number) {
+    setIdentification({ lat, lng, chargement: true });
+    const result = await rechercherNomVoie(lat, lng);
+    setIdentification({ lat, lng, ...result, chargement: false });
+  }
+
+  async function ajouterPortionDessinee() {
+    if (pointsTrace.length < 2) return;
+    const milieu = pointsTrace[Math.floor(pointsTrace.length / 2)]!;
+    setIdentification({ lat: milieu[0], lng: milieu[1], chargement: true });
+    const result = await rechercherNomVoie(milieu[0], milieu[1]);
+    setNomTrace(result.nom ?? "");
+    setIdentification({ lat: milieu[0], lng: milieu[1], ...result, chargement: false });
+    setTracageTermine(true);
+  }
+
+  function confirmerTrace(geometrie_type: "LineString" | "Polygon") {
+    const nom = nomTrace.trim() || (geometrie_type === "Polygon" ? "Zone concernée" : "Voie à préciser");
+    onTraceVoie?.({ nom, points: pointsTrace.map(([lat, lng]) => [lng, lat]), geometrie_type });
+    setPointsTrace([]);
+    setNomTrace("");
+    setTracageTermine(false);
+    setIdentification(null);
+    setOutil(null);
+  }
+
+  function choisirOutil(nouveau: OutilApercu) {
+    setOutil(nouveau);
+    setPointsTrace([]);
+    setNomTrace("");
+    setTracageTermine(false);
+    setIdentification(null);
   }
 
   const voiesKey = useMemo(
-    () => voies.map((v) => `${v.nom}|${v.impact}`).join(";;"),
+    () => voies.filter((v) => !v.coordonnees?.length).map((v) => `${v.nom}|${v.impact}`).join(";;"),
     [voies],
   );
 
   useEffect(() => {
-    const voiesValides = voies.filter((v) => v.nom.trim().length >= 3);
+    const voiesValides = voies.filter((v) => !v.coordonnees?.length && v.nom.trim().length >= 3);
 
     const fromCache: VoieLocalisee[] = [];
     const aGeocoder: { nom: string; impact: CodeImpact }[] = [];
@@ -509,9 +550,6 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-          <button type="button" onClick={() => { setModeIdentification((active) => !active); setIdentification(null); }} style={{ border: 0, borderRadius: 5, padding: "4px 7px", background: modeIdentification ? "#1E3A5F" : "#EBF0F7", color: modeIdentification ? "#fff" : "#1E3A5F", fontSize: 10, fontWeight: 600, cursor: "pointer" }}>
-            {modeIdentification ? "Annuler" : "Identifier une rue"}
-          </button>
           {enChargement && (
             <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, color: "#6B6A60" }}>
               <Loader2 size={10} style={{ animation: "spin 1s linear infinite" }} />
@@ -538,9 +576,27 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
             attribution={FOND_CARTE_ATTRIBUTION}
             url={FOND_CARTE_URL}
           />
-          <ClicCarte actif={modeIdentification} onClick={(lat, lng) => void identifierAuPoint(lat, lng)} />
+          <ClicCarte outil={outil} onClick={(lat, lng) => {
+            if (outil === "identifier") void identifierAuPoint(lat, lng);
+            else if (outil === "portion" || outil === "zone") setPointsTrace((prev) => [...prev, [lat, lng]]);
+          }} />
           <InitView centre={defaultCenter} />
           <FitVoies voies={localisees} centre={centre} />
+          {voies.filter((v) => v.coordonnees?.length).map((v, i) => {
+            const positions = v.coordonnees!.map(([lng, lat]) => [lat, lng] as [number, number]);
+            return v.geometrie_type === "Polygon" ? (
+              <Polygon key={`zone-saisie-${i}`} positions={positions} pathOptions={{ color: couleur(v.impact), weight: 3, fillColor: couleur(v.impact), fillOpacity: 0.22 }}>
+                <Popup>{v.nom}</Popup>
+              </Polygon>
+            ) : (
+              <Fragment key={`portion-saisie-${i}`}>
+                <Polyline positions={positions} pathOptions={{ color: couleur(v.impact), weight: 12, opacity: 0.22, lineCap: "round" }} />
+                <Polyline positions={positions} pathOptions={{ color: couleur(v.impact), weight: 5, opacity: 0.95, lineCap: "round" }}><Popup>{v.nom}</Popup></Polyline>
+              </Fragment>
+            );
+          })}
+
+
 
           {localisees.map((v, i) =>
             v.segments.length > 0 ? (
@@ -624,16 +680,32 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
             ),
           )}
           {identification && <CircleMarker center={[identification.lat, identification.lng]} radius={7} pathOptions={{ color: "#1E3A5F", fillColor: "#FFFFFF", fillOpacity: 1, weight: 3 }} />}
+          {pointsTrace.length > 0 && <>
+            {outil === "zone" && pointsTrace.length >= 3 && <Polygon positions={pointsTrace} pathOptions={{ color: "#7C3AED", weight: 3, fillColor: "#7C3AED", fillOpacity: 0.18, dashArray: "6 4" }} />}
+            {outil === "portion" && pointsTrace.length >= 2 && <Polyline positions={pointsTrace} pathOptions={{ color: "#7C3AED", weight: 5, dashArray: "7 5" }} />}
+            {pointsTrace.map((point, index) => <CircleMarker key={`point-saisie-${index}`} center={point} radius={4} pathOptions={{ color: "#7C3AED", fillColor: "#FFFFFF", fillOpacity: 1, weight: 2 }} />)}
+          </>}
         </MapContainer>
 
-        {modeIdentification && <div style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 500, background: "#1E3A5F", color: "#fff", padding: "7px 10px", borderRadius: 6, fontSize: 11, boxShadow: "0 2px 8px #0003", pointerEvents: "none", whiteSpace: "nowrap" }}>Cliquez sur la rue à identifier</div>}
+        <div style={{ position: "absolute", top: 10, left: 10, zIndex: 500, display: "flex", flexWrap: "wrap", gap: 4, padding: 5, background: "rgba(255,255,255,.96)", borderRadius: 7, boxShadow: "0 2px 8px #0002", maxWidth: "calc(100% - 20px)" }}>
+          {[{ id: "identifier" as const, label: "Nom de rue" }, { id: "portion" as const, label: "Portion" }, { id: "zone" as const, label: "Zone" }].map((item) => <button key={item.id} type="button" onClick={() => choisirOutil(outil === item.id ? null : item.id)} style={{ border: 0, borderRadius: 5, padding: "5px 7px", background: outil === item.id ? "#1E3A5F" : "#EBF0F7", color: outil === item.id ? "#fff" : "#1E3A5F", fontSize: 10, fontWeight: 600, cursor: "pointer" }}>{item.label}</button>)}
+          {outil && <button type="button" onClick={() => choisirOutil(null)} style={{ border: "1px solid #D8D5C8", borderRadius: 5, padding: "5px 7px", background: "#fff", color: "#6B6A60", fontSize: 10, cursor: "pointer" }}>Annuler</button>}
+          {outil === "portion" && pointsTrace.length >= 2 && <button type="button" onClick={() => void ajouterPortionDessinee()} style={{ border: 0, borderRadius: 5, padding: "5px 7px", background: "#7C3AED", color: "#fff", fontSize: 10, fontWeight: 600, cursor: "pointer" }}>Terminer la portion</button>}
+          {outil === "zone" && pointsTrace.length >= 3 && <button type="button" onClick={() => { setNomTrace("Zone concernée"); setTracageTermine(true); setIdentification({ lat: pointsTrace[0]![0], lng: pointsTrace[0]![1], chargement: false, nom: "Zone concernée" }); }} style={{ border: 0, borderRadius: 5, padding: "5px 7px", background: "#7C3AED", color: "#fff", fontSize: 10, fontWeight: 600, cursor: "pointer" }}>Terminer la zone</button>}
+        </div>
+        {outil && <div style={{ position: "absolute", top: 53, left: 10, zIndex: 500, background: "#1E3A5F", color: "#fff", padding: "6px 9px", borderRadius: 6, fontSize: 10, boxShadow: "0 2px 8px #0003", pointerEvents: "none" }}>{outil === "identifier" ? "Cliquez sur une rue pour récupérer son nom." : outil === "portion" ? "Cliquez plusieurs points le long de la portion concernée." : "Cliquez les points qui délimitent la zone."}</div>}
         {identification && <div style={{ position: "absolute", left: 10, bottom: 10, zIndex: 600, width: "min(260px, calc(100% - 20px))", padding: 10, border: "1px solid #E4E1D6", borderRadius: 7, background: "#fff", boxShadow: "0 2px 10px #0002" }}>
           {identification.chargement ? <p style={{ margin: 0, fontSize: 11, color: "#6B6A60" }}>Recherche du nom de la rue…</p> : <>
-            {identification.nom ? <>
-              <p style={{ margin: "0 0 3px", fontSize: 12, fontWeight: 600, color: "#1C1F1B" }}>{identification.nom}</p>
-              <p style={{ margin: "0 0 7px", fontSize: 9, color: "#6B6A60" }}>Nom indicatif : vérifiez-le avec la signalisation ou les services de la commune.</p>
-              <button type="button" onClick={() => { onVoieIdentifiee?.(identification.nom!); setModeIdentification(false); setIdentification(null); }} style={{ width: "100%", padding: "6px 8px", border: 0, borderRadius: 5, background: "#1E3A5F", color: "#fff", cursor: "pointer", fontSize: 10, fontWeight: 600 }}>Ajouter au formulaire</button>
-            </> : <p style={{ margin: 0, fontSize: 10, color: "#92400E" }}>{identification.message}</p>}
+            {identification.nom
+              ? <p style={{ margin: "0 0 7px", fontSize: 11, fontWeight: 600, color: "#1C1F1B" }}>Voie proposée : {identification.nom}. Vérifiez son nom avec la signalisation ou les services de la commune.</p>
+              : <p style={{ margin: "0 0 7px", fontSize: 10, color: "#92400E" }}>{identification.message}</p>}
+            {outil === "portion" && tracageTermine ? <>
+              <input value={nomTrace} onChange={(event) => setNomTrace(event.target.value)} placeholder="Nom de la rue" aria-label="Nom de la rue" style={{ width: "100%", marginBottom: 6, padding: "6px 7px", border: "1px solid #D8D5C8", borderRadius: 5, fontSize: 11, boxSizing: "border-box" }} />
+              <button type="button" onClick={() => confirmerTrace("LineString")} style={{ width: "100%", padding: "6px 8px", border: 0, borderRadius: 5, background: "#1E3A5F", color: "#fff", cursor: "pointer", fontSize: 10, fontWeight: 600 }}>Ajouter cette portion</button>
+            </> : outil === "zone" && tracageTermine ? <>
+              <input value={nomTrace} onChange={(event) => setNomTrace(event.target.value)} placeholder="Nom de la zone" aria-label="Nom de la zone" style={{ width: "100%", marginBottom: 6, padding: "6px 7px", border: "1px solid #D8D5C8", borderRadius: 5, fontSize: 11, boxSizing: "border-box" }} />
+              <button type="button" onClick={() => confirmerTrace("Polygon")} style={{ width: "100%", padding: "6px 8px", border: 0, borderRadius: 5, background: "#1E3A5F", color: "#fff", cursor: "pointer", fontSize: 10, fontWeight: 600 }}>Ajouter cette zone</button>
+            </> : outil === "identifier" && identification.nom ? <button type="button" onClick={() => { onVoieIdentifiee?.(identification.nom!); choisirOutil(null); }} style={{ width: "100%", padding: "6px 8px", border: 0, borderRadius: 5, background: "#1E3A5F", color: "#fff", cursor: "pointer", fontSize: 10, fontWeight: 600 }}>Ajouter au formulaire</button> : null}
           </>}
         </div>}
 
