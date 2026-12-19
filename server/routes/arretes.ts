@@ -227,7 +227,7 @@ router.post("/", requireAuth, requireRole("redacteur"), async (req: Authenticate
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
         [arrete.id, tenantId, arrete.numero, arrete.type_code, arrete.type_label, arrete.titre,
           arrete.statut, arrete.cree_par, arrete.date_creation, dateOrNull(arrete.date_debut),
-          dateOrNull(arrete.date_fin), arrete.voies, arrete.troncons, arrete.versions, arrete],
+          dateOrNull(arrete.date_fin), JSON.stringify(arrete.voies), JSON.stringify(arrete.troncons), JSON.stringify(arrete.versions), JSON.stringify(arrete)],
       );
       return arrete;
     });
@@ -278,7 +278,7 @@ router.put("/:id", requireAuth, requireRole("redacteur"), async (req: Authentica
           date_fin=$6, voies=$7, troncons=$8, versions=$9, payload=$10
          WHERE tenant_id=$11 AND id=$12`,
         [next.type_code, next.type_label, next.titre, next.statut, dateOrNull(next.date_debut),
-          dateOrNull(next.date_fin), next.voies, next.troncons, next.versions, next, tenantId, next.id],
+          dateOrNull(next.date_fin), JSON.stringify(next.voies), JSON.stringify(next.troncons), JSON.stringify(next.versions), JSON.stringify(next), tenantId, next.id],
       );
       return next;
     });
@@ -319,7 +319,7 @@ router.post("/:id/abroger", requireAuth, requireRole("redacteur"), async (req: A
           motif: motif?.trim() || "Abrogation sans motif spécifié",
         },
       };
-      await client.query("UPDATE arretes SET statut='abroge', payload=$1 WHERE tenant_id=$2 AND id=$3", [next, tenantId, next.id]);
+      await client.query("UPDATE arretes SET statut='abroge', payload=$1 WHERE tenant_id=$2 AND id=$3", [JSON.stringify(next), tenantId, next.id]);
       return { data: next } as const;
     });
     if ("error" in result) {
@@ -370,7 +370,7 @@ router.patch("/:id/transition", requireAuth, requireRole("redacteur"), async (re
         await saveVersion(client, tenantId, next, req.user?.id, true);
         await client.query("UPDATE arretes SET signature_snapshot=$1, date_signature=now() WHERE tenant_id=$2 AND id=$3", [next, tenantId, next.id]);
       }
-      await client.query("UPDATE arretes SET statut=$1, payload=$2 WHERE tenant_id=$3 AND id=$4", [next.statut, next, tenantId, next.id]);
+      await client.query("UPDATE arretes SET statut=$1, payload=$2 WHERE tenant_id=$3 AND id=$4", [next.statut, JSON.stringify(next), tenantId, next.id]);
       return { data: next } as const;
     });
     if ("error" in result) {
