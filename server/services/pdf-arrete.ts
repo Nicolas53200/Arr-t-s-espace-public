@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import type { Readable } from "stream";
 import type { AnnotationCarte, Recurrence } from "../../src/types/domain.js";
+import { LIBELLES_IMPACT_PDF, lieuTronconPdf, mesuresVoiesPdf } from "../../src/lib/pdf-document.js";
 
 interface ArreteData {
   numero: string;
@@ -10,9 +11,16 @@ interface ArreteData {
   date_debut: string;
   date_fin: string;
   voies: string[];
-  troncons: { voie_id: string; impact: string; label?: string; coordonnees?: [number, number][]; geometrie_type?: "LineString" | "Polygon" }[];
+  troncons: { voie_id: string; impact: import("../../src/types/domain.js").CodeImpact; label?: string; segment_debut?: string; segment_fin?: string; coordonnees?: [number, number][]; geometrie_type?: "LineString" | "Polygon" }[];
   annotations_carte?: AnnotationCarte[];
+  signature?: string;
   donnees_formulaire?: Record<string, string | boolean>;
+  considerants?: string[];
+  derogations?: string[];
+  articles_personnalises?: { titre: string; contenu: string }[];
+  clause_fourriere?: boolean;
+  clause_recours?: boolean;
+  perimetre?: string;
   recurrence?: Recurrence;
   cree_par: string;
   statut: string;
@@ -22,6 +30,9 @@ interface TenantData {
   nom: string;
   code_postal: string;
   logo?: string;
+  tampon?: string;
+  nom_maire?: string;
+  titre_maire?: string;
 }
 
 interface ReferenceVisa {
@@ -40,6 +51,8 @@ const COULEURS = {
   fond: "#F4F2EC",
 };
 
+const MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+
 function formatDateFr(d: string, avecHeure = false): string {
   if (!d) return "—";
   const match = d.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
@@ -50,12 +63,14 @@ function formatDateFr(d: string, avecHeure = false): string {
   return `${partieDate} à ${Number(match[4])} h${match[5] === "00" ? "" : ` ${match[5]}`}`;
 }
 
-function heureDepuisDate(date?: string): string | undefined {
-  return date?.match(/T(\d{2}:\d{2})/)?.[1];
+function formatHeure(heure?: string): string {
+  if (!heure || !/^\d{2}:\d{2}$/.test(heure)) return "";
+  const [h, m] = heure.split(":");
+  return `${Number(h)} h${m === "00" ? "" : ` ${m}`}`;
 }
 
-function formaterHeure(v?: string): string {
-  return v && /^\d{2}:\d{2}$/.test(v) ? `${Number(v.slice(0, 2))} h${v.slice(3) === "00" ? "" : ` ${v.slice(3)}`}` : "";
+function heureDepuisDate(date?: string): string | undefined {
+  return date?.match(/T(\d{2}:\d{2})/)?.[1];
 }
 
 function recurrenceTexte(recurrence?: Recurrence, dateDebut?: string, dateFin?: string): string {
@@ -65,23 +80,25 @@ function recurrenceTexte(recurrence?: Recurrence, dateDebut?: string, dateFin?: 
     const ordre = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] as const;
     const jours = ordre.filter((jour) => recurrence.jours?.includes(jour));
     const joursTexte = jours.length === 0 ? "les jours hebdomadaires à préciser" : `chaque ${jours.length === 2 ? jours.join(" et ") : jours.length > 2 ? `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}` : jours[0]}`;
-    const debut = formaterHeure(recurrence.heure_debut ?? heureDepuisDate(dateDebut));
-    const fin = formaterHeure(recurrence.heure_fin ?? heureDepuisDate(dateFin));
+    const debut = formatHeure(recurrence.heure_debut ?? heureDepuisDate(dateDebut));
+    const fin = formatHeure(recurrence.heure_fin ?? heureDepuisDate(dateFin));
     return debut && fin ? `${joursTexte}, de ${debut} à ${fin}` : joursTexte;
   }
   if (recurrence.type === "mensuel") {
     const jours = [...(recurrence.jours_mois ?? [])].sort((a, b) => a - b).map((jour) => jour === 1 ? "1er" : String(jour));
     const joursTexte = jours.length === 0 ? "les jours du mois à préciser" : `${jours.length > 1 ? "les" : "le"} ${jours.length === 2 ? jours.join(" et ") : jours.length > 2 ? `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}` : jours[0]} de chaque mois`;
-    const debut = formaterHeure(recurrence.heure_debut ?? heureDepuisDate(dateDebut));
-    const fin = formaterHeure(recurrence.heure_fin ?? heureDepuisDate(dateFin));
+    const debut = formatHeure(recurrence.heure_debut ?? heureDepuisDate(dateDebut));
+    const fin = formatHeure(recurrence.heure_fin ?? heureDepuisDate(dateFin));
     return debut && fin ? `${joursTexte}, de ${debut} à ${fin}` : joursTexte;
   }
-  const mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
-  const debut = Number(recurrence.mois_debut), fin = Number(recurrence.mois_fin);
-  const periode = debut >= 1 && debut <= 12 && fin >= 1 && fin <= 12 ? `chaque année, de ${mois[debut - 1]} à ${mois[fin - 1]}` : "la période annuelle à préciser";
-  const heureDebut = formaterHeure(heureDepuisDate(dateDebut));
-  const heureFin = formaterHeure(heureDepuisDate(dateFin));
-  return heureDebut && heureFin ? `${periode}, de ${heureDebut} à ${heureFin}` : periode;
+  const moisDebut = Number(recurrence.mois_debut);
+  const moisFin = Number(recurrence.mois_fin);
+  const nomDebut = moisDebut >= 1 && moisDebut <= 12 ? MOIS[moisDebut - 1]! : "à préciser";
+  const nomFin = moisFin >= 1 && moisFin <= 12 ? MOIS[moisFin - 1]! : "à préciser";
+  const duDebut = nomDebut === "à préciser" ? `du mois ${nomDebut}` : `du mois ${"aeiouyàâäéèêëîïôöùûü".includes(nomDebut[0]!) ? "d'" : "de "}${nomDebut}`;
+    const debut = formatHeure(heureDepuisDate(dateDebut));
+    const fin = formatHeure(heureDepuisDate(dateFin));
+    return `chaque année, ${duDebut} au mois de ${nomFin}${debut && fin ? `, de ${debut} à ${fin}` : ""}`;
 }
 
 export async function genererPdfArrete(
@@ -154,6 +171,46 @@ export async function genererPdfArrete(
     .text(`Type : ${arrete.type_label}`, { align: "center" })
     .moveDown(1.5);
 
+  // Résumé opérationnel, afin que la mesure soit identifiable avant la lecture des visas.
+  const resumeLieu = arrete.troncons.length
+    ? [...new Set(arrete.troncons.map((t) => lieuTronconPdf(t, t.label || t.voie_id)))].join(" ; ")
+    : arrete.voies.join(" ; ") || "Lieu à préciser";
+  const resumeMesure = [...new Set(arrete.troncons.map((t) => LIBELLES_IMPACT_PDF[t.impact]))];
+  const porteeResume = String(arrete.donnees_formulaire?.["portee_vehicules"] ?? "").trim();
+  if (porteeResume) resumeMesure.push(porteeResume);
+  const recurrenceResume = recurrenceTexte(arrete.recurrence, arrete.date_debut, arrete.date_fin);
+  const periodeResume = recurrenceResume
+    ? `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)} — ${recurrenceResume}`
+    : `${formatDateFr(arrete.date_debut, true)}${arrete.date_fin ? ` au ${formatDateFr(arrete.date_fin, true)}` : ""}`;
+  const motifResume = String(arrete.donnees_formulaire?.["motif"] ?? arrete.donnees_formulaire?.["nature"] ?? arrete.donnees_formulaire?.["nom_evenement"] ?? arrete.titre).trim();
+  const resumeY = doc.y;
+  const resumeLines: [string, string][] = [
+    ["MESURE", [...new Set(resumeMesure)].join(" — ") || arrete.type_label],
+    ["LIEU", resumeLieu],
+    ["PÉRIODE", periodeResume],
+    ["MOTIF", motifResume],
+  ];
+  const resumeValueX = doc.page.margins.left + 92;
+  const resumeValueWidth = pageWidth - 104;
+  const resumeRowHeights = resumeLines.map(([, value]) => {
+    doc.font("Helvetica").fontSize(8);
+    return doc.heightOfString(value || "À préciser", { width: resumeValueWidth });
+  });
+  const resumeBoxHeight = Math.max(74, 34 + resumeRowHeights.reduce((sum, height) => sum + Math.max(height, 10) + 2, 0));
+  let resumeLineY = resumeY + 26;
+  doc.roundedRect(doc.page.margins.left, resumeY, pageWidth, resumeBoxHeight, 5).fillAndStroke("#F4F7FA", "#C8D6E5");
+  doc.font("Helvetica-Bold").fontSize(9).fillColor(COULEURS.primaire)
+    .text("EN BREF — MESURE, LIEU, PÉRIODE ET MOTIF", doc.page.margins.left + 12, resumeY + 9, { width: pageWidth - 24 });
+  resumeLines.forEach(([label, value], index) => {
+    doc.font("Helvetica-Bold").fontSize(8).fillColor(COULEURS.primaire)
+      .text(label, doc.page.margins.left + 12, resumeLineY, { width: 76, lineBreak: false });
+    doc.font("Helvetica").fontSize(8).fillColor(COULEURS.texte)
+      .text(value || "À préciser", resumeValueX, resumeLineY, { width: resumeValueWidth });
+    resumeLineY += Math.max(resumeRowHeights[index] ?? 10, 10) + 2;
+  });
+  doc.y = resumeY + resumeBoxHeight + 4;
+  doc.moveDown(0.5);
+
   // Visas (références permanentes)
   if (references.length > 0) {
     doc
@@ -186,17 +243,17 @@ export async function genererPdfArrete(
     .fontSize(10)
     .fillColor(COULEURS.texte)
     .text("CONSIDÉRANT :", { underline: true })
-    .moveDown(0.3)
-    .fontSize(9)
-    .text(
-      `• La nécessité de réglementer la circulation et/ou le stationnement sur la voie publique ;`,
-      { indent: 20 },
-    )
-    .moveDown(0.2)
-    .text(`• Les impératifs de sécurité et de commodité de passage ;`, {
-      indent: 20,
-    })
-    .moveDown(1);
+    .moveDown(0.3);
+  const considerants = arrete.considerants?.filter((item) => item.trim()) ?? [];
+  for (const considerant of (considerants.length ? considerants : [
+    `la nécessité de réglementer temporairement la voie publique pour ${motifResume.toLocaleLowerCase("fr-FR")}`,
+    "les impératifs de sécurité et de commodité de passage",
+  ])) {
+    doc.fontSize(9).fillColor(COULEURS.texte)
+      .text(`• ${considerant.replace(/^CONSIDÉRANT\s*/i, "").replace(/[;.]$/, "")};`, { indent: 20 })
+      .moveDown(0.2);
+  }
+  doc.moveDown(0.8);
 
   // ARRÊTE
   doc
@@ -205,7 +262,7 @@ export async function genererPdfArrete(
     .text("ARRÊTE", { align: "center" })
     .moveDown(0.8);
 
-  // Article 1 : Période
+  // Article 1 : Période et récurrence
   doc
     .fontSize(10)
     .fillColor(COULEURS.texte)
@@ -220,22 +277,42 @@ export async function genererPdfArrete(
 
   if (arrete.recurrence) {
     doc.fontSize(9).fillColor(COULEURS.texte)
-      .text(`Les mesures prévues par le présent arrêté s'appliquent ${recurrenceTexte(arrete.recurrence)}.`, { indent: 20 })
+      .text(`Les mesures prévues par le présent arrêté s'appliquent ${recurrenceTexte(arrete.recurrence, arrete.date_debut, arrete.date_fin)}.`, { indent: 20 })
       .moveDown(0.8);
   } else {
     doc.moveDown(0.5);
   }
 
-  // Article 2 : Voies concernées
+  // Article 2 : mesures détaillées par impact et par voie
   doc
     .fontSize(10)
-    .text("Article 2 — Voies concernées", { underline: true })
+    .text("Article 2 — Mesures par voie et par zone", { underline: true })
     .moveDown(0.3);
 
-  for (const voie of arrete.voies) {
-    doc.fontSize(9).text(`• ${voie}`, { indent: 20 }).moveDown(0.15);
+  const groupesMesures = mesuresVoiesPdf(arrete.troncons, arrete.voies);
+  const groupesHorsDeviation = groupesMesures.filter((groupe) => groupe.impact !== "deviation");
+  if (groupesHorsDeviation.length === 0) {
+    if (groupesMesures.some((groupe) => groupe.impact === "deviation")) {
+      doc.fontSize(9).text("Les voies empruntées par la déviation sont indiquées à l’article correspondant.", { indent: 20 }).moveDown(0.15);
+    } else {
+    for (const voie of arrete.voies) doc.fontSize(9).text(`• ${voie}`, { indent: 20 }).moveDown(0.15);
+    }
+  } else {
+    for (const groupe of groupesHorsDeviation) {
+      doc.font("Helvetica-Bold").fontSize(9).text(`${groupe.label} :`, { indent: 14 }).moveDown(0.1);
+      for (const lieu of groupe.lieux) doc.font("Helvetica").fontSize(9).text(`• ${lieu}`, { indent: 28 }).moveDown(0.15);
+      doc.moveDown(0.25);
+    }
   }
   doc.moveDown(0.8);
+
+  let articleNum = 3;
+  const porteeVehicules = String(arrete.donnees_formulaire?.["portee_vehicules"] ?? "").trim();
+  if (porteeVehicules) {
+    doc.fontSize(10).text(`Article ${articleNum} — Portée de l’interdiction`, { underline: true }).moveDown(0.3)
+      .fontSize(9).text(`La circulation est interdite ${porteeVehicules}.`, { indent: 20 }).moveDown(0.8);
+    articleNum++;
+  }
 
   const libellesFormulaire: Record<string, string> = {
     motif: "Motif",
@@ -244,6 +321,7 @@ export async function genererPdfArrete(
     acces_derogatoire: "Accès dérogatoires",
     justification_fermeture: "Justification de la fermeture",
     responsable_signalisation: "Responsable de la signalisation temporaire",
+    delai_signalisation: "Délai de pose des panneaux",
     itineraire_deviation: "Itinéraire de déviation",
     nature: "Nature des travaux",
     entreprise: "Entreprise intervenante",
@@ -255,42 +333,94 @@ export async function genererPdfArrete(
     enlevement: "Enlèvement des véhicules",
     perimetre: "Périmètre",
   };
+  const informationsDejaRendues = ["deviation", "date_debut", "date_fin", "motif", "nature", "nom_evenement", "localisation", "portee_vehicules", "acces_derogatoire", "justification_fermeture", "responsable_signalisation", "delai_signalisation", "itineraire_deviation", "perimetre"];
   const informations = Object.entries(arrete.donnees_formulaire ?? {})
-    .filter(([key, value]) => key !== "deviation" && value !== "" && value !== false && value !== undefined)
+    .filter(([key, value]) => ![...informationsDejaRendues, "demandeur", "entreprise"].includes(key) && value !== "" && value !== false && value !== undefined)
     .map(([key, value]) => [libellesFormulaire[key] ?? key.replaceAll("_", " "), value === true ? "Oui" : String(value)] as const);
   if (informations.length > 0) {
-    doc.fontSize(10).fillColor(COULEURS.texte).text("Informations de l’arrêté", { underline: true }).moveDown(0.3);
+    doc.fontSize(10).fillColor(COULEURS.texte).text("Modalités pratiques renseignées", { underline: true }).moveDown(0.3);
     for (const [label, value] of informations) {
       doc.fontSize(9).fillColor(COULEURS.texte).text(`${label} : ${value}`, { indent: 20 }).moveDown(0.15);
     }
     doc.moveDown(0.8);
   }
 
-  // Article 3 : Mesures
-  doc
-    .fontSize(10)
-    .text("Article 3 — Mesures de police", { underline: true })
-    .moveDown(0.3)
-    .fontSize(9)
-    .text(
-      "Les mesures de restriction de circulation et/ou de stationnement sont applicables conformément à la signalisation mise en place.",
-      { indent: 20 },
-    )
-    .moveDown(0.8);
+  const groupesDeviation = groupesMesures.filter((groupe) => groupe.impact === "deviation");
+  const itineraire = String(arrete.donnees_formulaire?.["itineraire_deviation"] ?? "").trim();
+  if (groupesDeviation.length > 0 || itineraire) {
+    doc.fontSize(10).text(`Article ${articleNum} — Itinéraire de déviation`, { underline: true }).moveDown(0.3);
+    if (itineraire) doc.fontSize(9).text(itineraire, { indent: 20 }).moveDown(0.2);
+    for (const groupe of groupesDeviation) {
+      for (const lieu of groupe.lieux) doc.fontSize(9).text(`• ${lieu}`, { indent: 20 }).moveDown(0.15);
+    }
+    doc.moveDown(0.6);
+    articleNum++;
+  }
+  const responsableSignalisation = String(arrete.donnees_formulaire?.["responsable_signalisation"] ?? "").trim();
+  const demandeur = String(arrete.donnees_formulaire?.["demandeur"] ?? arrete.donnees_formulaire?.["entreprise"] ?? "").trim();
+  const delaiSignalisation = String(arrete.donnees_formulaire?.["delai_signalisation"] ?? "").trim();
+  const responsable = responsableSignalisation || demandeur;
+  const texteSignalisation = [
+    responsable
+      ? `${responsable} assure la mise en place, le maintien et le retrait de la signalisation temporaire, conformément aux mesures du présent arrêté.`
+      : "La signalisation temporaire correspondant aux mesures du présent arrêté est mise en place avant leur entrée en vigueur et maintenue pendant toute leur application.",
+    delaiSignalisation ? `La signalisation est installée ${delaiSignalisation}.` : "",
+  ].filter(Boolean).join(" ");
+  doc.fontSize(10).text(`Article ${articleNum} — Signalisation et entrée en vigueur`, { underline: true }).moveDown(0.3)
+    .fontSize(9).text(texteSignalisation, { indent: 20 }).moveDown(0.8);
+  articleNum++;
 
-  // Article 4 : Exécution
+  if (arrete.derogations?.some((item) => item.trim())) {
+    doc.fontSize(10).text(`Article ${articleNum} — Accès dérogatoires`, { underline: true }).moveDown(0.3)
+      .fontSize(9).text("Par dérogation aux mesures précédentes, l’accès reste autorisé aux :", { indent: 20 }).moveDown(0.2);
+    for (const derogation of arrete.derogations.filter((item) => item.trim())) doc.fontSize(9).text(`• ${derogation}`, { indent: 34 }).moveDown(0.15);
+    doc.moveDown(0.6);
+    articleNum++;
+  }
+  if (arrete.clause_fourriere) {
+    doc.fontSize(10).text(`Article ${articleNum} — Stationnement gênant`, { underline: true }).moveDown(0.3)
+      .fontSize(9).text("Les véhicules en stationnement gênant pourront faire l’objet d’un enlèvement dans les conditions prévues par le Code de la route.", { indent: 20 }).moveDown(0.8);
+    articleNum++;
+  }
+  if (arrete.perimetre?.trim()) {
+    doc.fontSize(10).text(`Article ${articleNum} — Périmètre`, { underline: true }).moveDown(0.3)
+      .fontSize(9).text(arrete.perimetre, { indent: 20 }).moveDown(0.8);
+    articleNum++;
+  }
+  for (const article of arrete.articles_personnalises ?? []) {
+    if (!article.titre.trim() && !article.contenu.trim()) continue;
+    doc.fontSize(10).text(`Article ${articleNum} — ${article.titre.trim() || "Dispositions complémentaires"}`, { underline: true }).moveDown(0.3)
+      .fontSize(9).text(article.contenu, { indent: 20 }).moveDown(0.8);
+    articleNum++;
+  }
+  if (arrete.clause_recours) {
+    doc.fontSize(10).text(`Article ${articleNum} — Voies et délais de recours`, { underline: true }).moveDown(0.3)
+      .fontSize(9).text("Le présent arrêté peut être contesté devant le tribunal administratif territorialement compétent, dans les délais et conditions prévus par les textes en vigueur. Les coordonnées du tribunal compétent sont à vérifier avant signature.", { indent: 20 }).moveDown(0.8);
+    articleNum++;
+  }
+
+  // Article final : exécution
   doc
     .fontSize(10)
-    .text("Article 4 — Exécution", { underline: true })
+    .text(`Article ${articleNum} — Exécution`, { underline: true })
     .moveDown(0.3)
     .fontSize(9)
     .text(
-      "Le présent arrêté sera notifié aux services de police municipale, aux services techniques et à toute personne intéressée.",
+      "Les autorités et services compétents sont chargés, chacun pour ce qui le concerne, de l’exécution du présent arrêté.",
       { indent: 20 },
     )
     .moveDown(1.5);
 
-  // Signature
+  const traces = arrete.troncons.filter((t) => t.coordonnees && t.coordonnees.length >= 2 &&
+    t.coordonnees.every(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat)));
+  const annotations = (arrete.annotations_carte ?? []).filter((annotation) => annotation.coordonnees.length >= (annotation.type === "sens_course" ? 2 : 1));
+  if ((arrete.troncons.length > 0 || annotations.length > 0) && traces.length === 0 && annotations.length === 0) {
+    doc.font("Helvetica-Bold").fontSize(8).fillColor("#9A3412")
+      .text("PLAN NON JOINT — aucun tracé cartographique n’est enregistré. Ajouter les tracés sur la carte avant la signature.", doc.page.margins.left, doc.y, { width: pageWidth, align: "center" })
+      .moveDown(0.8);
+  }
+
+  // Signature et cachet de la collectivité, s’ils ont été configurés.
   doc
     .moveTo(doc.page.margins.left, doc.y)
     .lineTo(doc.page.margins.left + pageWidth, doc.y)
@@ -298,25 +428,23 @@ export async function genererPdfArrete(
     .lineWidth(0.5)
     .stroke()
     .moveDown(1);
-
-  doc
-    .fontSize(9)
-    .fillColor(COULEURS.secondaire)
-    .text(`Fait à ${tenant.nom.replace(/^Ville de /, "")}, le ${formatDateFr(arrete.date_creation)}`, {
-      align: "right",
-    })
+  const signatureY = doc.y;
+  const tamponMatch = tenant.tampon?.match(/^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/);
+  const signatureMatch = arrete.signature?.match(/^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/);
+  if (tamponMatch?.[1]) {
+    try { doc.image(Buffer.from(tamponMatch[1], "base64"), doc.page.margins.left + 18, signatureY + 16, { fit: [75, 75] }); } catch { /* Invalid cachet: keep the signature block readable. */ }
+  }
+  doc.fontSize(9).fillColor(COULEURS.secondaire)
+    .text(`Fait à ${tenant.nom.replace(/^Ville de /, "")}, le ${formatDateFr(arrete.date_creation)}`, doc.page.margins.left + 235, signatureY, { width: pageWidth - 235, align: "right" })
     .moveDown(0.5)
-    .fontSize(10)
-    .fillColor(COULEURS.texte)
-    .text(arrete.cree_par, { align: "right" })
-    .moveDown(0.2)
-    .fontSize(8)
-    .fillColor(COULEURS.secondaire)
-    .text("Par délégation du Maire", { align: "right" });
+    .fontSize(10).fillColor(COULEURS.texte)
+    .text(tenant.titre_maire || "Le Maire", { align: "right" })
+    .moveDown(0.25);
+  if (signatureMatch?.[1]) {
+    try { doc.image(Buffer.from(signatureMatch[1], "base64"), doc.page.margins.left + pageWidth - 125, doc.y, { fit: [115, 55] }); doc.moveDown(3.5); } catch { /* Invalid signature: retain the configured signatory text. */ }
+  }
+  doc.fontSize(10).fillColor(COULEURS.texte).text(tenant.nom_maire || arrete.cree_par, { align: "right" });
 
-  const traces = arrete.troncons.filter((t) => t.coordonnees && t.coordonnees.length >= 2 &&
-    t.coordonnees.every(([lng, lat]) => Number.isFinite(lng) && Number.isFinite(lat)));
-  const annotations = (arrete.annotations_carte ?? []).filter((annotation) => annotation.coordonnees.length >= (annotation.type === "sens_course" ? 2 : 1));
   if (traces.length > 0 || annotations.length > 0) {
     doc.addPage({ margins: { top: 54, bottom: 52, left: 48, right: 48 } });
     const mapX = doc.page.margins.left;
@@ -473,12 +601,6 @@ export async function genererPdfArrete(
       .text("Schéma généré à partir des tracés géographiques saisis dans Actes360. Vérifier la concordance avec le terrain avant signature.", mapX, legendY + 22, { width: mapWidth });
     doc.font("Helvetica").fontSize(7).fillColor(COULEURS.secondaire)
       .text("Fond cartographique : © IGN – Géoplateforme", mapX, legendY + 34, { width: mapWidth, align: "right" });
-  } else if (arrete.troncons.length > 0) {
-    doc.addPage({ margins: { top: 54, bottom: 52, left: 48, right: 48 } });
-    doc.font("Helvetica-Bold").fontSize(14).fillColor(COULEURS.primaire)
-      .text("ANNEXE — PLAN DES VOIES ET ZONES CONCERNÉES", 48, 52);
-    doc.font("Helvetica").fontSize(10).fillColor("#7C2D12")
-      .text("Le plan ne peut pas être généré car les tracés géographiques ne sont pas enregistrés. Ajoutez-les sur la carte avant de produire le PDF à signer.", 48, 92, { width: 500 });
   }
 
   // Pied de page
@@ -496,3 +618,4 @@ export async function genererPdfArrete(
   doc.end();
   return doc as unknown as Readable;
 }
+
