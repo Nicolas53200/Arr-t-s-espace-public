@@ -1,33 +1,5 @@
-import type { Arrete, Reference, TenantInfo, Troncon, CodeImpact } from "@/types";
-
-const LABELS_IMPACT: Record<CodeImpact, string> = {
-  circulation_interdite: "Circulation interdite",
-  stationnement_interdit: "Stationnement interdit",
-  deviation: "Deviation",
-  zone_reservee: "Zone reservee",
-  passage_maintenu: "Passage secours maintenu",
-  alternat: "Alternat",
-};
-
-function buildVoiesParImpact(
-  troncons: Troncon[],
-  voies: string[],
-): Map<CodeImpact, { label: string; segment: string }[]> {
-  const grouped = new Map<CodeImpact, { label: string; segment: string }[]>();
-
-  for (const t of troncons) {
-    if (t.impact === "deviation") continue;
-    const voieName = t.label || voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "Voie non précisée";
-    const segment = t.segment_debut && t.segment_fin
-      ? `du n°${t.segment_debut} au n°${t.segment_fin}`
-      : "toute la rue";
-    const list = grouped.get(t.impact) ?? [];
-    list.push({ label: voieName, segment });
-    grouped.set(t.impact, list);
-  }
-
-  return grouped;
-}
+import type { Arrete, Reference, TenantInfo, Troncon } from "@/types";
+import { lieuxArretePdf, mesurePrincipalePdf, mesuresVoiesPdf, nomVoiePdf } from "@/lib/pdf-document";
 
 function buildArticleVoiesHtml(troncons: Troncon[], voies: string[]): string {
   if (troncons.length === 0) {
@@ -35,21 +7,31 @@ function buildArticleVoiesHtml(troncons: Troncon[], voies: string[]): string {
     return `<ul>\n${items}\n</ul>`;
   }
 
-  const grouped = buildVoiesParImpact(troncons, voies);
-  if (grouped.size === 0) {
+  const grouped = mesuresVoiesPdf(troncons, voies).filter((g) => g.impact !== "deviation");
+  if (grouped.length === 0) {
+    if (troncons.some((t) => t.impact === "deviation")) return "<p>Les voies empruntées par la déviation sont indiquées à l’article correspondant.</p>";
     const items = voies.map((v) => `<li>${escapeHtml(v)}</li>`).join("\n");
     return `<ul>\n${items}\n</ul>`;
   }
-
   let html = "";
-  for (const [impact, entries] of grouped) {
-    html += `<p style="margin:6pt 0 2pt;font-weight:bold;">${escapeHtml(LABELS_IMPACT[impact])} :</p>\n<ul>\n`;
-    for (const entry of entries) {
-      html += `<li>${escapeHtml(entry.label)} (${escapeHtml(entry.segment)})</li>\n`;
-    }
+  for (const group of grouped) {
+    html += `<p style="margin:6pt 0 2pt;font-weight:bold;">${escapeHtml(group.label)} :</p>\n<ul>\n`;
+    for (const lieu of group.lieux) html += `<li>${escapeHtml(lieu)}</li>\n`;
     html += `</ul>\n`;
   }
+  const voiesSansTrace = voies.filter((voie) => !troncons.some((t) => nomVoiePdf(t, voies).toLocaleLowerCase("fr-FR") === voie.toLocaleLowerCase("fr-FR")));
+  if (voiesSansTrace.length > 0) {
+    html += `<p style="margin:6pt 0 2pt;font-weight:bold;">Autres voies concernées :</p>\n<ul>\n${voiesSansTrace.map((voie) => `<li>${escapeHtml(voie)}</li>`).join("\n")}\n</ul>\n`;
+  }
   return html;
+}
+
+function decrireMesurePrincipale(arrete: Arrete): string {
+  return mesurePrincipalePdf(arrete);
+}
+
+function decrireLieux(arrete: Arrete): string {
+  return lieuxArretePdf(arrete);
 }
 
 function buildArticleDeviationHtml(arrete: Arrete): string {
@@ -59,7 +41,7 @@ function buildArticleDeviationHtml(arrete: Arrete): string {
   if (deviations.length === 0 && !itineraire) return "";
 
   let html = `<div class="article">
-    <p class="article-titre">Article 3 — Itineraire de deviation</p>
+    <p class="article-titre">Article 3 — Itinéraire de déviation</p>
     <div class="article-contenu">`;
   if (itineraire) html += `<p>${escapeHtml(itineraire)}</p>`;
   if (deviations.length > 0) {
@@ -229,6 +211,20 @@ function formatDateFr(d: string, avecHeure = false): string {
   return `${partieDate} à ${Number(match[4])} h${match[5] === "00" ? "" : ` ${match[5]}`}`;
 }
 
+const MOIS_RECURRENCE = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+
+function joindreEnFrancais(elements: string[]): string {
+  if (elements.length < 2) return elements[0] ?? "";
+  if (elements.length === 2) return `${elements[0]} et ${elements[1]}`;
+  return `${elements.slice(0, -1).join(", ")} et ${elements[elements.length - 1]}`;
+}
+
+function formatHeureRecurrence(heure?: string): string {
+  if (!heure || !/^\d{2}:\d{2}$/.test(heure)) return "";
+  const [h, m] = heure.split(":");
+  return `${Number(h)} h${m === "00" ? "" : ` ${m}`}`;
+}
+
 function heureDepuisDate(date?: string): string | undefined {
   return date?.match(/T(\d{2}:\d{2})/)?.[1];
 }
@@ -236,33 +232,32 @@ function heureDepuisDate(date?: string): string | undefined {
 function buildRecurrenceText(arrete: Arrete): string {
   const recurrence = arrete.recurrence;
   if (!recurrence) return "";
+
   if (recurrence.type === "permanent") return "En permanence pendant la période de validité de l’arrêté.";
+
   if (recurrence.type === "hebdomadaire") {
     const ordre = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
     const jours = ordre.filter((jour) => recurrence.jours?.includes(jour as NonNullable<typeof recurrence.jours>[number]));
-    const texteJours = jours.length === 0 ? "Jours hebdomadaires à préciser" : jours.length === 1 ? `Chaque ${jours[0]}` : `Chaque ${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}`;
+    const periode = jours.length > 0 ? `Chaque ${joindreEnFrancais(jours)}` : "Jours hebdomadaires à préciser";
     const debut = formatHeureRecurrence(recurrence.heure_debut ?? heureDepuisDate(arrete.date_debut));
     const fin = formatHeureRecurrence(recurrence.heure_fin ?? heureDepuisDate(arrete.date_fin));
-    return debut && fin ? `${texteJours}, de ${debut} à ${fin}.` : `${texteJours} ; horaires à préciser.`;
+    return debut && fin ? `${periode}, de ${debut} à ${fin}.` : `${periode} ; horaires à préciser.`;
   }
+
   if (recurrence.type === "mensuel") {
     const jours = [...(recurrence.jours_mois ?? [])].sort((a, b) => a - b).map((jour) => jour === 1 ? "1er" : String(jour));
-    const texteJours = jours.length === 0 ? "Jours du mois à préciser" : `${jours.length > 1 ? "Les" : "Le"} ${jours.length === 1 ? jours[0] : jours.length === 2 ? jours.join(" et ") : `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}`} de chaque mois`;
+    const periode = jours.length > 0 ? `${jours.length > 1 ? "Les" : "Le"} ${joindreEnFrancais(jours)} de chaque mois` : "Jours du mois à préciser";
     const debut = formatHeureRecurrence(recurrence.heure_debut ?? heureDepuisDate(arrete.date_debut));
     const fin = formatHeureRecurrence(recurrence.heure_fin ?? heureDepuisDate(arrete.date_fin));
-    return debut && fin ? `${texteJours}, de ${debut} à ${fin}.` : `${texteJours} ; horaires à préciser.`;
+    return debut && fin ? `${periode}, de ${debut} à ${fin}.` : `${periode} ; horaires à préciser.`;
   }
-  const mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
-  const debut = Number(recurrence.mois_debut);
-  const fin = Number(recurrence.mois_fin);
-  if (debut >= 1 && debut <= 12 && fin >= 1 && fin <= 12) return `Chaque année, de ${mois[debut - 1]} à ${mois[fin - 1]}.`;
-  return "Période annuelle à préciser.";
-}
 
-function formatHeureRecurrence(heure?: string): string {
-  if (!heure || !/^\d{2}:\d{2}$/.test(heure)) return "";
-  const [h, m] = heure.split(":");
-  return `${Number(h)} h${m === "00" ? "" : ` ${m}`}`;
+  const moisDebut = Number(recurrence.mois_debut);
+  const moisFin = Number(recurrence.mois_fin);
+  if (moisDebut >= 1 && moisDebut <= 12 && moisFin >= 1 && moisFin <= 12) {
+    return `Chaque année, de ${MOIS_RECURRENCE[moisDebut - 1]} à ${MOIS_RECURRENCE[moisFin - 1]}.`;
+  }
+  return "Période annuelle à préciser.";
 }
 
 function escapeHtml(text: string): string {
@@ -314,31 +309,21 @@ function buildConsiderantsHtml(arrete: Arrete): string {
 
 function buildResumeHtml(arrete: Arrete): string {
   const donnees = arrete.donnees_formulaire ?? {};
-  const portee = String(donnees["portee_vehicules"] ?? "").trim();
-  const motif = String(donnees["motif"] ?? "").trim();
+  const motif = String(donnees["motif"] ?? donnees["nature"] ?? donnees["nom_evenement"] ?? "").trim();
   const justification = String(donnees["justification_fermeture"] ?? "").trim();
-  const voies = arrete.troncons.length > 0
-    ? [...new Set(arrete.troncons.map((t) => {
-        const nom = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "Voie à préciser";
-        const segment = t.segment_debut && t.segment_fin
-          ? `du n° ${t.segment_debut} au n° ${t.segment_fin}`
-          : "toute la rue";
-        return `${nom} (${segment})`;
-      }))].join(" ; ")
-    : arrete.voies.join(" ; ");
-  const quoi = [arrete.type_label, portee].filter(Boolean).join(" — ");
-  const pourquoi = [motif, justification].filter(Boolean).join(" — ");
+  const pourquoi = [motif, justification].filter(Boolean).join(" — ") || arrete.titre;
+  const quoi = decrireMesurePrincipale(arrete);
+  const voies = decrireLieux(arrete);
   const recurrence = buildRecurrenceText(arrete);
   const periode = recurrence
-    ? `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)}`
-    : `Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}`;
+    ? `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)}${recurrence ? ` — ${recurrence}` : ""}`
+    : `${formatDateFr(arrete.date_debut, true)}${arrete.date_fin ? ` au ${formatDateFr(arrete.date_fin, true)}` : ""}`;
 
   return `<section class="resume-faits" aria-label="Résumé de la mesure">
     <h2>EN BREF — POUR COMPRENDRE IMMÉDIATEMENT LA MESURE</h2>
     <p><strong>MESURE</strong><span>${escapeHtml(quoi || arrete.titre)}</span></p>
-    <p><strong>LIEU CONCERNÉ</strong><span>${escapeHtml(voies || "Lieu à préciser")}</span></p>
+    <p><strong>LIEU CONCERNÉ</strong><span>${escapeHtml(voies)}</span></p>
     <p><strong>PÉRIODE D’APPLICATION</strong><span>${escapeHtml(periode)}</span></p>
-    ${recurrence ? `<p><strong>RÉCURRENCE</strong><span>${escapeHtml(recurrence)}</span></p>` : ""}
     <p><strong>MOTIF</strong><span>${escapeHtml(pourquoi || arrete.titre)}</span></p>
   </section>`;
 }
@@ -348,7 +333,6 @@ function buildArticlesHtml(
   voiesDetailHtml: string,
   deviationHtml: string,
   annexeHtml: string,
-  commune: string,
 ): string {
   let articleNum = 1;
   let html = "";
@@ -359,15 +343,15 @@ function buildArticlesHtml(
     ? `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)}.`
     : `Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}.`;
   html += `<div class="article">
-    <p class="article-titre">Article ${articleNum} — Periode d'application</p>
+    <p class="article-titre">Article ${articleNum} — Période d’application</p>
     <p class="article-contenu">${escapeHtml(periode)}</p>
     ${recurrence ? `<p class="article-contenu">Les mesures prévues par le présent arrêté s’appliquent ${escapeHtml(recurrence.charAt(0).toLocaleLowerCase("fr-FR") + recurrence.slice(1))}</p>` : ""}
   </div>\n`;
   articleNum++;
 
-  // Article — Voies concernées
+  // Article — Mesures précises, avec détail par voie ou zone
   html += `<div class="article">
-    <p class="article-titre">Article ${articleNum} — Voies concernees</p>
+    <p class="article-titre">Article ${articleNum} — Mesures par voie et par zone</p>
     <div class="article-contenu">
       ${voiesDetailHtml}
     </div>
@@ -378,20 +362,12 @@ function buildArticlesHtml(
     const portee = String(arrete.donnees_formulaire?.["portee_vehicules"] ?? "").trim();
     if (portee) {
       html += `<div class="article">
-        <p class="article-titre">Article ${articleNum} — Portee de l'interdiction</p>
+        <p class="article-titre">Article ${articleNum} — Portée de l’interdiction</p>
         <p class="article-contenu">La circulation est interdite ${escapeHtml(portee)}.</p>
       </div>\n`;
       articleNum++;
     }
 
-    const responsable = String(arrete.donnees_formulaire?.["responsable_signalisation"] ?? "").trim();
-    if (responsable) {
-      html += `<div class="article">
-        <p class="article-titre">Article ${articleNum} — Signalisation temporaire</p>
-        <p class="article-contenu">${escapeHtml(responsable)} assure la mise en place, le maintien et le retrait de la signalisation temporaire correspondant aux mesures du présent arrêté.</p>
-      </div>\n`;
-      articleNum++;
-    }
   }
 
   // Article — Déviation (si applicable)
@@ -450,31 +426,41 @@ function buildArticlesHtml(
   // Clause — Mise en fourrière
   if (arrete.clause_fourriere) {
     html += `<div class="article">
-    <p class="article-titre">Article ${articleNum} — Mise en fourriere</p>
-    <p class="article-contenu">Tout vehicule en infraction aux dispositions du present arrete sera considere comme genant. Il pourra etre procede a son enlevement immediat et a sa mise en fourriere, aux frais, risques et perils de son proprietaire, conformement aux dispositions du Code de la route.</p>
+    <p class="article-titre">Article ${articleNum} — Stationnement gênant</p>
+    <p class="article-contenu">Les véhicules en stationnement gênant pourront faire l’objet d’un enlèvement dans les conditions prévues par le Code de la route.</p>
   </div>\n`;
     articleNum++;
   }
 
-  // Article — Mesures de police (toujours présent)
+  // Article — Mise en place et entrée en vigueur
+  const responsableSignalisation = String(arrete.donnees_formulaire?.["responsable_signalisation"] ?? "").trim();
+  const demandeur = String(arrete.donnees_formulaire?.["demandeur"] ?? arrete.donnees_formulaire?.["entreprise"] ?? "").trim();
+  const delaiSignalisation = String(arrete.donnees_formulaire?.["delai_signalisation"] ?? "").trim();
+  const responsable = responsableSignalisation || demandeur;
+  const texteSignalisation = [
+    responsable
+      ? `${responsable} assure la mise en place, le maintien et le retrait de la signalisation temporaire, conformément aux mesures du présent arrêté.`
+      : "La signalisation temporaire correspondant aux mesures du présent arrêté est mise en place avant leur entrée en vigueur et maintenue pendant toute leur application.",
+    delaiSignalisation ? `La signalisation est installée ${delaiSignalisation}.` : "",
+  ].filter(Boolean).join(" ");
   html += `<div class="article">
-    <p class="article-titre">Article ${articleNum} — Mesures de police</p>
-    <p class="article-contenu">Les mesures de restriction de circulation et/ou de stationnement sont applicables conformement a la signalisation mise en place.</p>
+    <p class="article-titre">Article ${articleNum} — Signalisation et entrée en vigueur</p>
+    <p class="article-contenu">${escapeHtml(texteSignalisation)}</p>
   </div>\n`;
   articleNum++;
 
   // Article — Exécution (toujours présent)
   html += `<div class="article">
-    <p class="article-titre">Article ${articleNum} — Execution</p>
-    <p class="article-contenu">Les infractions au present arrete seront constatees par proces-verbaux et poursuivies conformement aux lois et reglements en vigueur. Le Directeur General des Services, les agents de la Police Municipale et la Gendarmerie Nationale sont charges, chacun en ce qui le concerne, de l'execution du present arrete.</p>
+    <p class="article-titre">Article ${articleNum} — Exécution</p>
+    <p class="article-contenu">Les autorités et services compétents sont chargés, chacun pour ce qui le concerne, de l’exécution du présent arrêté.</p>
   </div>\n`;
   articleNum++;
 
   // Clause — Recours contentieux
   if (arrete.clause_recours) {
     html += `<div class="article">
-    <p class="article-titre">Article ${articleNum} — Recours</p>
-    <p class="article-contenu">Le present arrete peut faire l'objet d'un recours contentieux devant le Tribunal Administratif de ${escapeHtml(commune)} dans un delai de deux mois a compter de sa publication et de sa transmission au representant de l'Etat.</p>
+    <p class="article-titre">Article ${articleNum} — Voies et délais de recours</p>
+    <p class="article-contenu">Le présent arrêté peut être contesté devant le tribunal administratif territorialement compétent, dans les délais et conditions prévus par les textes en vigueur. Les coordonnées du tribunal compétent sont à vérifier avant signature.</p>
   </div>\n`;
     articleNum++;
   }
@@ -503,7 +489,11 @@ export function genererHtmlApercuPdf(
   const motifTravaux = arrete.type_code === "travaux" ||
     String(arrete.donnees_formulaire?.["motif"] ?? "").toLowerCase().includes("travaux");
 
-  const visasNationaux = arretePoliceCirculation
+  const visasNationaux = arrete.references_nationales_snapshot?.length
+    ? arrete.references_nationales_snapshot.map((reference) =>
+        `<p class="visa">VU ${escapeHtml(reference.title)} — ${escapeHtml(reference.version_label)} ;</p>`,
+      )
+    : arretePoliceCirculation
     ? [
         "Code général des collectivités territoriales, art. L. 2212-2",
         "Code général des collectivités territoriales, art. L. 2213-1",
@@ -908,7 +898,7 @@ export function genererHtmlApercuPdf(
 
   ${alerteComplementsHtml}
 
-  ${buildArticlesHtml(arrete, voiesDetailHtml, deviationHtml, annexeHtml, commune)}
+  ${buildArticlesHtml(arrete, voiesDetailHtml, deviationHtml, annexeHtml)}
 
   <hr class="separator">
 
@@ -954,4 +944,5 @@ export function ouvrirApercuPdf(
     fenetre.document.close();
   }
 }
+
 
