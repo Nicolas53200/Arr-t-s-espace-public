@@ -9,8 +9,9 @@ export function empreinteJeton(token: string): string {
 }
 
 export function lienApplication(path: string, token: string): string {
-  const base = process.env.PUBLIC_APP_URL?.trim();
-  if (!base) throw new Error("PUBLIC_APP_URL doit être défini pour générer un lien sécurisé.");
+  // The YunoHost deployment has a canonical public address. Keep secure links
+  // working if an older environment file is missing this setting.
+  const base = process.env.PUBLIC_APP_URL?.trim() || "https://actes360.ignis-nova.nohost.me";
   const url = new URL(path, base);
   url.searchParams.set("token", token);
   return url.toString();
