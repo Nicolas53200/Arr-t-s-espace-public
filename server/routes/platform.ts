@@ -52,13 +52,185 @@ router.get("/tenants", requirePlatformAdmin, async (_req: AuthenticatedRequest, 
   try {
     const { rows } = await getPool().query(
       `SELECT t.id, t.nom, t.code_postal, t.siren, t.code_acces, t.actif, t.created_at,
-              (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id) AS utilisateurs
-       FROM tenants t ORDER BY t.nom`,
+              (SELECT count(*)::int FROM users u WHERE u.tenant_id = t.id) AS utilisateurs,
+              COALESCE(a.nom, i.nom) AS admin_nom, COALESCE(a.email, i.email) AS admin_email
+       FROM tenants t
+       LEFT JOIN LATERAL (
+         SELECT u.nom, u.email FROM users u
+         WHERE u.tenant_id = t.id AND u.role = 'admin' AND u.actif = true
+         ORDER BY u.created_at ASC LIMIT 1
+       ) a ON true
+       LEFT JOIN LATERAL (
+         SELECT inv.nom, inv.email FROM user_invitations inv
+         WHERE inv.tenant_id = t.id AND inv.role = 'admin'
+           AND inv.accepted_at IS NULL AND inv.revoked_at IS NULL AND inv.expires_at > now()
+         ORDER BY inv.created_at DESC LIMIT 1
+       ) i ON a.email IS NULL
+       ORDER BY t.nom`,
     );
     res.json({ data: rows, success: true });
   } catch (error) {
     console.error("Erreur de lecture des communes :", error);
     res.status(500).json({ data: null, success: false, error: "Impossible de charger les communes." });
+  }
+});
+
+router.patch("/tenants/:id", requirePlatformAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const body = req.body as { nom?: string; code_postal?: string; siren?: string; admin_nom?: string; admin_email?: string };
+  const nom = body.nom?.trim() ?? "";
+  const codePostal = body.code_postal?.trim() ?? "";
+  const siren = body.siren?.replace(/\s/g, "") ?? "";
+  const adminNom = body.admin_nom?.trim() ?? "";
+  const adminEmail = body.admin_email?.trim().toLowerCase() ?? "";
+  if (!nom || nom.length > 180 || !/^\d{5}$/.test(codePostal) || !/^\d{9}$/.test(siren) ||
+      !adminNom || adminNom.length > 160 || !courrielValide(adminEmail)) {
+    res.status(400).json({ data: null, success: false, error: "Vérifie le nom, le code postal, le SIREN et les coordonnées de l’administrateur." });
+    return;
+  }
+
+  const client = await getPool().connect();
+  let invitationUrl: string | null = null;
+  let invitationEmail = adminEmail;
+  let invitationNom = adminNom;
+  let codeAcces = "";
+  let updated: Record<string, unknown> | null = null;
+  try {
+    await client.query("BEGIN");
+    const tenantResult = await client.query<{ id: string; nom: string; code_postal: string; siren: string; code_acces: string; actif: boolean }>(
+      "SELECT id, nom, code_postal, siren, code_acces, actif FROM tenants WHERE id=$1 FOR UPDATE",
+      [req.params.id],
+    );
+    const tenant = tenantResult.rows[0];
+    if (!tenant) {
+      await client.query("ROLLBACK");
+      res.status(404).json({ data: null, success: false, error: "Commune introuvable." });
+      return;
+    }
+    codeAcces = tenant.code_acces;
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+    const adminResult = await client.query<{ id: string; nom: string; email: string }>(
+      `SELECT id, nom, email FROM users
+       WHERE tenant_id=$1 AND role='admin' AND actif=true
+       ORDER BY created_at ASC LIMIT 1 FOR UPDATE`,
+      [tenant.id],
+    );
+    const admin = adminResult.rows[0];
+    const collision = await client.query<{ id: string }>(
+      "SELECT id FROM users WHERE lower(email)=$1 AND ($2::uuid IS NULL OR id<>$2::uuid) LIMIT 1",
+      [adminEmail, admin?.id ?? null],
+    );
+    if (collision.rows.length) {
+      await client.query("ROLLBACK");
+      res.status(409).json({ data: null, success: false, error: "Cette adresse est déjà utilisée par un autre compte." });
+      return;
+    }
+
+    if (admin) {
+      await client.query("UPDATE users SET nom=$1, email=$2 WHERE tenant_id=$3 AND id=$4", [adminNom, adminEmail, tenant.id, admin.id]);
+    } else {
+      const pendingResult = await client.query<{ id: string; nom: string; email: string }>(
+        `SELECT id, nom, email FROM user_invitations
+         WHERE tenant_id=$1 AND role='admin' AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > now()
+         ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+        [tenant.id],
+      );
+      const pending = pendingResult.rows[0];
+      if (!pending || pending.nom !== adminNom || pending.email.toLowerCase() !== adminEmail) {
+        const rawToken = creerJeton();
+        invitationUrl = lienApplication("/invitation", rawToken);
+        if (pending) {
+          await client.query(
+            `UPDATE user_invitations SET nom=$1, email=$2, token_hash=$3,
+               expires_at=now() + interval '72 hours', created_at=now()
+             WHERE tenant_id=$4 AND id=$5`,
+            [adminNom, adminEmail, empreinteJeton(rawToken), tenant.id, pending.id],
+          );
+        } else {
+          await client.query(
+            `INSERT INTO user_invitations (tenant_id, email, nom, role, token_hash, expires_at, invited_by)
+             VALUES ($1, $2, $3, 'admin', $4, now() + interval '72 hours', $5)`,
+            [tenant.id, adminEmail, adminNom, empreinteJeton(rawToken), req.user!.id],
+          );
+        }
+      }
+    }
+    await client.query(
+      "UPDATE tenants SET nom=$1, code_postal=$2, siren=$3 WHERE id=$4",
+      [nom, codePostal, siren, tenant.id],
+    );
+    updated = { id: tenant.id, nom, code_postal: codePostal, siren, code_acces: tenant.code_acces, actif: tenant.actif, admin_nom: adminNom, admin_email: adminEmail };
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    const pgError = error as { code?: string };
+    if (pgError.code === "23505") {
+      res.status(409).json({ data: null, success: false, error: "Le SIREN ou le courriel existe déjà." });
+      return;
+    }
+    console.error("Erreur de modification de commune :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible de modifier la commune." });
+    return;
+  } finally {
+    client.release();
+  }
+
+  let emailQueued = false;
+  if (invitationUrl) {
+    try {
+      await envoyerCourriel({
+        to: invitationEmail,
+        subject: `Accès administrateur Actes360 — ${String(updated?.nom ?? "")}`,
+        text: `Bonjour ${invitationNom},\n\nVos informations administrateur pour la commune ${String(updated?.nom ?? "")} ont été mises à jour. Définissez votre mot de passe via ce lien, valable 72 heures :\n${invitationUrl}\n\nCode de commune : ${codeAcces}`,
+      });
+      emailQueued = true;
+    } catch (error) {
+      console.warn("Mise à jour de commune, mais relais mail indisponible :", error instanceof Error ? error.message : "erreur inconnue");
+    }
+  }
+  res.json({ data: { ...updated, invitation_url: invitationUrl, email_queued: emailQueued }, success: true });
+});
+
+router.delete("/tenants/:id", requirePlatformAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const confirmation = (req.body as { nom_confirmation?: string } | undefined)?.nom_confirmation?.trim();
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ id: string; nom: string }>(
+      "SELECT id, nom FROM tenants WHERE id=$1 FOR UPDATE",
+      [req.params.id],
+    );
+    const tenant = rows[0];
+    if (!tenant) {
+      await client.query("ROLLBACK");
+      res.status(404).json({ data: null, success: false, error: "Commune introuvable." });
+      return;
+    }
+    if (confirmation !== tenant.nom) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ data: null, success: false, error: "Saisis le nom exact de la commune pour confirmer sa suppression." });
+      return;
+    }
+    const signed = await client.query<{ exists: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM arretes
+         WHERE tenant_id=$1 AND (signature_snapshot IS NOT NULL OR statut IN ('publie','modifie','abroge'))
+       ) AS exists`,
+      [tenant.id],
+    );
+    if (signed.rows[0]?.exists) {
+      await client.query("ROLLBACK");
+      res.status(409).json({ data: null, success: false, error: "Suppression refusée : cette commune possède des arrêtés publiés, signés ou archivés. Elle peut être suspendue pour couper les accès." });
+      return;
+    }
+    await client.query("DELETE FROM tenants WHERE id=$1", [tenant.id]);
+    await client.query("COMMIT");
+    res.json({ data: { id: tenant.id, deleted: true }, success: true });
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    console.error("Erreur de suppression de commune :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible de supprimer la commune." });
+  } finally {
+    client.release();
   }
 });
 
