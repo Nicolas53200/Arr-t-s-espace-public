@@ -237,6 +237,38 @@ function formatDateFr(d: string, avecHeure = false): string {
   }
 }
 
+function buildRecurrenceText(arrete: Arrete): string {
+  const recurrence = arrete.recurrence;
+  if (!recurrence) return "";
+  if (recurrence.type === "permanent") return "En permanence pendant la période de validité de l’arrêté.";
+  if (recurrence.type === "hebdomadaire") {
+    const ordre = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
+    const jours = ordre.filter((jour) => recurrence.jours?.includes(jour as NonNullable<typeof recurrence.jours>[number]));
+    const texteJours = jours.length === 0 ? "Jours hebdomadaires à préciser" : jours.length === 1 ? `Chaque ${jours[0]}` : `Chaque ${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}`;
+    const debut = formatHeureRecurrence(recurrence.heure_debut);
+    const fin = formatHeureRecurrence(recurrence.heure_fin);
+    return debut && fin ? `${texteJours}, de ${debut} à ${fin}.` : `${texteJours} ; horaires à préciser.`;
+  }
+  if (recurrence.type === "mensuel") {
+    const jours = [...(recurrence.jours_mois ?? [])].sort((a, b) => a - b).map((jour) => jour === 1 ? "1er" : String(jour));
+    const texteJours = jours.length === 0 ? "Jours du mois à préciser" : `${jours.length > 1 ? "Les" : "Le"} ${jours.length === 1 ? jours[0] : jours.length === 2 ? jours.join(" et ") : `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}`} de chaque mois`;
+    const debut = formatHeureRecurrence(recurrence.heure_debut);
+    const fin = formatHeureRecurrence(recurrence.heure_fin);
+    return debut && fin ? `${texteJours}, de ${debut} à ${fin}.` : `${texteJours} ; horaires à préciser.`;
+  }
+  const mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+  const debut = Number(recurrence.mois_debut);
+  const fin = Number(recurrence.mois_fin);
+  if (debut >= 1 && debut <= 12 && fin >= 1 && fin <= 12) return `Chaque année, de ${mois[debut - 1]} à ${mois[fin - 1]}.`;
+  return "Période annuelle à préciser.";
+}
+
+function formatHeureRecurrence(heure?: string): string {
+  if (!heure || !/^\\d{2}:\\d{2}$/.test(heure)) return "";
+  const [h, m] = heure.split(":");
+  return `${Number(h)} h${m === "00" ? "" : ` ${m}`}`;
+}
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -300,12 +332,17 @@ function buildResumeHtml(arrete: Arrete): string {
     : arrete.voies.join(" ; ");
   const quoi = [arrete.type_label, portee].filter(Boolean).join(" — ");
   const pourquoi = [motif, justification].filter(Boolean).join(" — ");
+  const recurrence = buildRecurrenceText(arrete);
+  const periode = recurrence
+    ? `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)}`
+    : `Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}`;
 
   return `<section class="resume-faits" aria-label="Résumé de la mesure">
     <h2>EN BREF — POUR COMPRENDRE IMMÉDIATEMENT LA MESURE</h2>
     <p><strong>MESURE</strong><span>${escapeHtml(quoi || arrete.titre)}</span></p>
     <p><strong>LIEU CONCERNÉ</strong><span>${escapeHtml(voies || "Lieu à préciser")}</span></p>
-    <p><strong>PÉRIODE D’APPLICATION</strong><span>Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}</span></p>
+    <p><strong>PÉRIODE D’APPLICATION</strong><span>${escapeHtml(periode)}</span></p>
+    ${recurrence ? `<p><strong>RÉCURRENCE</strong><span>${escapeHtml(recurrence)}</span></p>` : ""}
     <p><strong>MOTIF</strong><span>${escapeHtml(pourquoi || arrete.titre)}</span></p>
   </section>`;
 }
@@ -321,9 +358,14 @@ function buildArticlesHtml(
   let html = "";
 
   // Article — Période d'application
+  const recurrence = buildRecurrenceText(arrete);
+  const periode = recurrence
+    ? `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)}.`
+    : `Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}.`;
   html += `<div class="article">
     <p class="article-titre">Article ${articleNum} — Periode d'application</p>
-    <p class="article-contenu">Du ${formatDateFr(arrete.date_debut, true)} au ${formatDateFr(arrete.date_fin, true)}.</p>
+    <p class="article-contenu">${escapeHtml(periode)}</p>
+    ${recurrence ? `<p class="article-contenu">Les mesures prévues par le présent arrêté s’appliquent ${escapeHtml(recurrence.charAt(0).toLocaleLowerCase("fr-FR") + recurrence.slice(1))}</p>` : ""}
   </div>\n`;
   articleNum++;
 
