@@ -10,6 +10,8 @@ export interface PlatformTenant {
   actif: boolean;
   created_at: string;
   utilisateurs: number;
+  admin_nom: string | null;
+  admin_email: string | null;
 }
 
 export interface NewPlatformTenant extends Omit<PlatformTenant, "created_at" | "utilisateurs" | "actif"> {
@@ -37,5 +39,8 @@ export const PlatformService = {
   setTenantStatus(id: string, actif: boolean): Promise<ApiResponse<PlatformTenant>> {
     return apiClient.patch<ApiResponse<PlatformTenant>>(`/platform/tenants/${encodeURIComponent(id)}/status`, { actif });
   },
-  deleteTenant(id: string, nom_confirmation: string): Promise<ApiResponse<{ id: string; deleted: boolean }>> {\n    return apiClient.delete<ApiResponse<{ id: string; deleted: boolean }>>(`/platform/tenants/${encodeURIComponent(id)}`, { nom_confirmation });\n  },\n  logout(): void { clearPlatformAuth(); },
+  deleteTenant(id: string, nom_confirmation: string): Promise<ApiResponse<{ id: string; deleted: boolean }>> {
+    return apiClient.delete<ApiResponse<{ id: string; deleted: boolean }>>(`/platform/tenants/${encodeURIComponent(id)}`, { nom_confirmation });
+  },
+  logout(): void { clearPlatformAuth(); },
 };
