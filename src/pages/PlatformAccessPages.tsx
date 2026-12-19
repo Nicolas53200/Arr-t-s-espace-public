@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Building2, Copy, Edit2, LogOut, Plus, ToggleLeft, ToggleRight, Trash2 } from "lucide-react";
+import { Building2, Copy, Edit2, KeyRound, LogOut, Plus, ToggleLeft, ToggleRight, Trash2 } from "lucide-react";
 import { PlatformService, type NewPlatformTenant, type PlatformTenant } from "@/services/platform.service";
 import { ApiError } from "@/services/api-client";
 
@@ -48,6 +48,8 @@ export function PlatformAdminPage() {
   const [deleteError, setDeleteError] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [adminInviteLink, setAdminInviteLink] = useState<{ nom: string; url: string } | null>(null);
+  const [adminResetLink, setAdminResetLink] = useState<{ nom: string; email: string; url: string; emailQueued: boolean } | null>(null);
+  const [resettingTenantId, setResettingTenantId] = useState<string | null>(null);
   async function refresh() {
     setLoading(true); setError("");
     try { const r = await PlatformService.tenants(); setTenants(r.data ?? []); }
@@ -70,6 +72,18 @@ export function PlatformAdminPage() {
     await navigator.clipboard.writeText(tenant.code_acces);
     setCopiedCodeId(tenant.id);
     window.setTimeout(() => setCopiedCodeId(null), 1800);
+  }
+  async function resetAdminPassword(tenant: PlatformTenant) {
+    setError("");
+    setAdminResetLink(null);
+    setResettingTenantId(tenant.id);
+    try {
+      const response = await PlatformService.resetTenantAdminPassword(tenant.id);
+      if (!response.success || !response.data) throw new Error(response.error || "Impossible de générer le lien.");
+      setAdminResetLink({ nom: tenant.nom, email: response.data.email, url: response.data.reset_url, emailQueued: response.data.email_queued });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Impossible de générer le lien de réinitialisation.");
+    } finally { setResettingTenantId(null); }
   }
   async function saveTenant(id: string, data: { nom: string; code_postal: string; siren: string; admin_nom: string; admin_email: string }) {
     const response = await PlatformService.updateTenant(id, data);
@@ -106,6 +120,7 @@ export function PlatformAdminPage() {
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, marginBottom: 18 }}><div><h1 className="fd" style={{ margin: 0, fontSize: 24 }}>Communes</h1><p style={{ color: "#6B6A60", fontSize: 13 }}>{tenants.length} commune{tenants.length === 1 ? "" : "s"} enregistrée{tenants.length === 1 ? "" : "s"}</p></div><button className="btn-primary" onClick={() => { setCreated(null); setShowForm(true); }}><Plus size={14} />Créer une commune</button></div>
       {error && <p role="alert" style={{ ...card, color: "#B42318" }}>{error}</p>}
       {adminInviteLink && <section role="status" style={{ ...card, marginBottom: 12, background: "#F4F7FA" }}><strong>Invitation administrateur — {adminInviteLink.nom}</strong><p style={{ fontSize: 12, color: "#6B6A60" }}>Le courriel n’a pas été envoyé. Copie ce lien et transmets-le à la personne concernée :</p><div style={{ overflowWrap: "anywhere", fontSize: 12 }}>{adminInviteLink.url}</div><button className="btn-secondary" onClick={() => void navigator.clipboard.writeText(adminInviteLink.url)} style={{ marginTop: 8 }}><Copy size={14} />Copier le lien</button><button className="btn-ghost" onClick={() => setAdminInviteLink(null)} style={{ marginLeft: 8 }}>Fermer</button></section>}
+      {adminResetLink && <section role="status" style={{ ...card, marginBottom: 12, background: "#F4F7FA" }}><strong>Réinitialisation du mot de passe — {adminResetLink.nom}</strong><p style={{ fontSize: 12, color: "#6B6A60" }}>{adminResetLink.emailQueued ? "Courriel remis au relais." : "Le courriel n’a pas été envoyé."} Pour {adminResetLink.email}, copie ce lien et transmets-le à l’administrateur. Il expire dans 45 minutes.</p><div style={{ overflowWrap: "anywhere", fontSize: 12 }}>{adminResetLink.url}</div><button className="btn-secondary" onClick={() => void navigator.clipboard.writeText(adminResetLink.url)} style={{ marginTop: 8 }}><Copy size={14} />Copier le lien</button><button className="btn-ghost" onClick={() => setAdminResetLink(null)} style={{ marginLeft: 8 }}>Fermer</button></section>}
       {loading ? <p>Chargement…</p> : tenants.map((t) => <section key={t.id} style={{ ...card, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, marginBottom: 10, flexWrap: "wrap" }}>
         <div style={{ minWidth: 250, flex: 1 }}>
           <strong>{t.nom}</strong>
@@ -115,6 +130,7 @@ export function PlatformAdminPage() {
         </div>
         <div style={{ display: "flex", gap: 7, flexWrap: "wrap" }}>
           <button className="btn-secondary" onClick={() => setEditing(t)}><Edit2 size={14} />Modifier</button>
+          {t.utilisateurs > 0 && <button className="btn-secondary" disabled={resettingTenantId === t.id} onClick={() => void resetAdminPassword(t)}><KeyRound size={14} />{resettingTenantId === t.id ? "Génération…" : "Réinitialiser le mot de passe"}</button>}
           <button className="btn-secondary" onClick={() => void toggle(t)}>{t.actif ? <ToggleRight size={17} /> : <ToggleLeft size={17} />}{t.actif ? "Suspendre" : "Réactiver"}</button>
           <button className="btn-secondary" onClick={() => { setDeleting(t); setDeleteName(""); setDeleteError(""); }} style={{ color: "#B42318" }}><Trash2 size={14} />Supprimer</button>
         </div>

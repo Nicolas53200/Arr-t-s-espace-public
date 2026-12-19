@@ -36,6 +36,9 @@ export const PlatformService = {
   updateTenant(id: string, data: { nom: string; code_postal: string; siren: string; admin_nom: string; admin_email: string }): Promise<ApiResponse<PlatformTenant & { invitation_url?: string | null; email_queued?: boolean }>> {
     return apiClient.patch<ApiResponse<PlatformTenant & { invitation_url?: string | null; email_queued?: boolean }>>(`/platform/tenants/${encodeURIComponent(id)}`, data);
   },
+  resetTenantAdminPassword(id: string): Promise<ApiResponse<{ email: string; reset_url: string; email_queued: boolean }>> {
+    return apiClient.post<ApiResponse<{ email: string; reset_url: string; email_queued: boolean }>>(`/platform/tenants/${encodeURIComponent(id)}/admin-password-reset`);
+  },
   setTenantStatus(id: string, actif: boolean): Promise<ApiResponse<PlatformTenant>> {
     return apiClient.patch<ApiResponse<PlatformTenant>>(`/platform/tenants/${encodeURIComponent(id)}/status`, { actif });
   },

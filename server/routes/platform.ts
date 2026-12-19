@@ -193,6 +193,70 @@ router.patch("/tenants/:id", requirePlatformAdmin, async (req: AuthenticatedRequ
   res.json({ data: { ...updated, invitation_url: invitationUrl, email_queued: emailQueued }, success: true });
 });
 
+router.post("/tenants/:id/admin-password-reset", requirePlatformAdmin, async (req: AuthenticatedRequest, res: Response) => {
+  const client = await getPool().connect();
+  let resetUrl = "";
+  let admin: { id: string; nom: string; email: string } | undefined;
+  try {
+    await client.query("BEGIN");
+    const tenantResult = await client.query<{ id: string; nom: string }>(
+      "SELECT id, nom FROM tenants WHERE id=$1 FOR UPDATE",
+      [req.params.id],
+    );
+    const tenant = tenantResult.rows[0];
+    if (!tenant) {
+      await client.query("ROLLBACK");
+      res.status(404).json({ data: null, success: false, error: "Commune introuvable." });
+      return;
+    }
+    await client.query("SELECT set_config('app.current_tenant_id', $1, true)", [tenant.id]);
+    const adminResult = await client.query<{ id: string; nom: string; email: string }>(
+      `SELECT id, nom, email FROM users
+       WHERE tenant_id=$1 AND role='admin' AND actif=true
+       ORDER BY created_at ASC LIMIT 1 FOR UPDATE`,
+      [tenant.id],
+    );
+    admin = adminResult.rows[0];
+    if (!admin) {
+      await client.query("ROLLBACK");
+      res.status(409).json({ data: null, success: false, error: "Aucun compte administrateur actif pour cette commune. Utilise son invitation pour activer le compte." });
+      return;
+    }
+    const rawToken = creerJeton();
+    resetUrl = lienApplication("/mot-de-passe/reinitialiser", rawToken);
+    await client.query(
+      "UPDATE password_reset_tokens SET used_at=now() WHERE tenant_id=$1 AND user_id=$2 AND used_at IS NULL",
+      [tenant.id, admin.id],
+    );
+    await client.query(
+      `INSERT INTO password_reset_tokens (tenant_id, user_id, token_hash, expires_at)
+       VALUES ($1, $2, $3, now() + interval '45 minutes')`,
+      [tenant.id, admin.id, empreinteJeton(rawToken)],
+    );
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    console.error("Erreur de préparation du lien de réinitialisation administrateur :", error);
+    res.status(500).json({ data: null, success: false, error: "Impossible de créer le lien de réinitialisation." });
+    return;
+  } finally {
+    client.release();
+  }
+
+  let emailQueued = false;
+  try {
+    await envoyerCourriel({
+      to: admin!.email,
+      subject: "Réinitialisation du mot de passe Actes360",
+      text: `Bonjour ${admin!.nom},\n\nUtilisez ce lien dans les 45 prochaines minutes pour choisir un nouveau mot de passe :\n${resetUrl}\n\nSi vous n’êtes pas à l’origine de cette demande, ignorez ce message.`,
+    });
+    emailQueued = true;
+  } catch (error) {
+    console.warn("Courriel de réinitialisation non envoyé :", error instanceof Error ? error.message : "erreur inconnue");
+  }
+  res.json({ data: { email: admin!.email, reset_url: resetUrl, email_queued: emailQueued }, success: true });
+});
+
 router.delete("/tenants/:id", requirePlatformAdmin, async (req: AuthenticatedRequest, res: Response) => {
   const confirmation = (req.body as { nom_confirmation?: string } | undefined)?.nom_confirmation?.trim();
   const client = await getPool().connect();
