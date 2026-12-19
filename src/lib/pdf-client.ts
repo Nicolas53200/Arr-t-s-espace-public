@@ -221,20 +221,16 @@ function buildAvantSignatureAlert(arrete: Arrete): string {
 
 function formatDateFr(d: string, avecHeure = false): string {
   if (!d) return "—";
-  try {
-    const date = new Date(d);
-    const partieDate = date.toLocaleDateString("fr-FR", {
-      day: "2-digit",
-      month: "long",
-      year: "numeric",
-    });
-    if (!avecHeure) return partieDate;
-    const heures = date.getHours().toString().padStart(2, "0");
-    const minutes = date.getMinutes().toString().padStart(2, "0");
-    return `${partieDate} a ${heures}h${minutes}`;
-  } catch {
-    return d;
-  }
+  const match = d.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (!match) return d;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12);
+  const partieDate = date.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
+  if (!avecHeure || !match[4]) return partieDate;
+  return `${partieDate} à ${Number(match[4])} h${match[5] === "00" ? "" : ` ${match[5]}`}`;
+}
+
+function heureDepuisDate(date?: string): string | undefined {
+  return date?.match(/T(\d{2}:\d{2})/)?.[1];
 }
 
 function buildRecurrenceText(arrete: Arrete): string {
@@ -245,15 +241,15 @@ function buildRecurrenceText(arrete: Arrete): string {
     const ordre = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"];
     const jours = ordre.filter((jour) => recurrence.jours?.includes(jour as NonNullable<typeof recurrence.jours>[number]));
     const texteJours = jours.length === 0 ? "Jours hebdomadaires à préciser" : jours.length === 1 ? `Chaque ${jours[0]}` : `Chaque ${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}`;
-    const debut = formatHeureRecurrence(recurrence.heure_debut);
-    const fin = formatHeureRecurrence(recurrence.heure_fin);
+    const debut = formatHeureRecurrence(recurrence.heure_debut ?? heureDepuisDate(arrete.date_debut));
+    const fin = formatHeureRecurrence(recurrence.heure_fin ?? heureDepuisDate(arrete.date_fin));
     return debut && fin ? `${texteJours}, de ${debut} à ${fin}.` : `${texteJours} ; horaires à préciser.`;
   }
   if (recurrence.type === "mensuel") {
     const jours = [...(recurrence.jours_mois ?? [])].sort((a, b) => a - b).map((jour) => jour === 1 ? "1er" : String(jour));
     const texteJours = jours.length === 0 ? "Jours du mois à préciser" : `${jours.length > 1 ? "Les" : "Le"} ${jours.length === 1 ? jours[0] : jours.length === 2 ? jours.join(" et ") : `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}`} de chaque mois`;
-    const debut = formatHeureRecurrence(recurrence.heure_debut);
-    const fin = formatHeureRecurrence(recurrence.heure_fin);
+    const debut = formatHeureRecurrence(recurrence.heure_debut ?? heureDepuisDate(arrete.date_debut));
+    const fin = formatHeureRecurrence(recurrence.heure_fin ?? heureDepuisDate(arrete.date_fin));
     return debut && fin ? `${texteJours}, de ${debut} à ${fin}.` : `${texteJours} ; horaires à préciser.`;
   }
   const mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
@@ -264,7 +260,7 @@ function buildRecurrenceText(arrete: Arrete): string {
 }
 
 function formatHeureRecurrence(heure?: string): string {
-  if (!heure || !/^\\d{2}:\\d{2}$/.test(heure)) return "";
+  if (!heure || !/^\d{2}:\d{2}$/.test(heure)) return "";
   const [h, m] = heure.split(":");
   return `${Number(h)} h${m === "00" ? "" : ` ${m}`}`;
 }
