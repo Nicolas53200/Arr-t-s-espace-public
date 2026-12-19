@@ -1,6 +1,6 @@
 import PDFDocument from "pdfkit";
 import type { Readable } from "stream";
-import type { AnnotationCarte } from "../../src/types/domain.js";
+import type { AnnotationCarte, Recurrence } from "../../src/types/domain.js";
 
 interface ArreteData {
   numero: string;
@@ -13,6 +13,7 @@ interface ArreteData {
   troncons: { voie_id: string; impact: string; label?: string; coordonnees?: [number, number][]; geometrie_type?: "LineString" | "Polygon" }[];
   annotations_carte?: AnnotationCarte[];
   donnees_formulaire?: Record<string, string | boolean>;
+  recurrence?: Recurrence;
   cree_par: string;
   statut: string;
 }
@@ -50,6 +51,29 @@ function formatDateFr(d: string): string {
   } catch {
     return d;
   }
+}
+
+function recurrenceTexte(recurrence?: Recurrence): string {
+  if (!recurrence) return "";
+  if (recurrence.type === "permanent") return "en permanence";
+  if (recurrence.type === "hebdomadaire") {
+    const ordre = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] as const;
+    const jours = ordre.filter((jour) => recurrence.jours?.includes(jour));
+    const joursTexte = jours.length === 0 ? "les jours hebdomadaires à préciser" : `chaque ${jours.length === 2 ? jours.join(" et ") : jours.length > 2 ? `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}` : jours[0]}`;
+    const heure = (v?: string) => v && /^\\d{2}:\\d{2}$/.test(v) ? `${Number(v.slice(0, 2))} h${v.slice(3) === "00" ? "" : ` ${v.slice(3)}`}` : "";
+    const debut = heure(recurrence.heure_debut), fin = heure(recurrence.heure_fin);
+    return debut && fin ? `${joursTexte}, de ${debut} à ${fin}` : joursTexte;
+  }
+  if (recurrence.type === "mensuel") {
+    const jours = [...(recurrence.jours_mois ?? [])].sort((a, b) => a - b).map((jour) => jour === 1 ? "1er" : String(jour));
+    const joursTexte = jours.length === 0 ? "les jours du mois à préciser" : `${jours.length > 1 ? "les" : "le"} ${jours.length === 2 ? jours.join(" et ") : jours.length > 2 ? `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}` : jours[0]} de chaque mois`;
+    const heure = (v?: string) => v && /^\\d{2}:\\d{2}$/.test(v) ? `${Number(v.slice(0, 2))} h${v.slice(3) === "00" ? "" : ` ${v.slice(3)}`}` : "";
+    const debut = heure(recurrence.heure_debut), fin = heure(recurrence.heure_fin);
+    return debut && fin ? `${joursTexte}, de ${debut} à ${fin}` : joursTexte;
+  }
+  const mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+  const debut = Number(recurrence.mois_debut), fin = Number(recurrence.mois_fin);
+  return debut >= 1 && debut <= 12 && fin >= 1 && fin <= 12 ? `chaque année, de ${mois[debut - 1]} à ${mois[fin - 1]}` : "la période annuelle à préciser";
 }
 
 export async function genererPdfArrete(
@@ -184,7 +208,15 @@ export async function genererPdfArrete(
       `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)}.`,
       { indent: 20 },
     )
-    .moveDown(0.8);
+    .moveDown(0.3);
+
+  if (arrete.recurrence) {
+    doc.fontSize(9).fillColor(COULEURS.texte)
+      .text(`Les mesures prévues par le présent arrêté s'appliquent ${recurrenceTexte(arrete.recurrence)}.`, { indent: 20 })
+      .moveDown(0.8);
+  } else {
+    doc.moveDown(0.5);
+  }
 
   // Article 2 : Voies concernées
   doc
