@@ -938,7 +938,7 @@ export default function NouveauArretePage() {
                 <div key={v.id} style={{ background: "#FAFAF7", border: "1px solid #E4E1D6", borderRadius: 6, padding: "8px 10px", borderLeft: `3px solid ${TYPES_IMPACT.find((ti) => ti.code === v.impact)?.couleur ?? "#6B6A60"}` }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
                     <span style={{ fontSize: 11, fontWeight: 500, color: "#1C1F1B" }}>{v.geometrie_type === "Polygon" ? "Zone" : v.geometrie_type === "LineString" ? "Portion" : "Voie"} {i + 1} <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span></span>
-                    <button onClick={() => supprimerVoieDeclaree(v.id) style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#A6A399" }}><X size={11} /></button>
+                    <button onClick={() => supprimerVoieDeclaree(v.id)} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#A6A399" }}><X size={11} /></button>
                   </div>
                   <div style={{ marginBottom: 6 }}>
                     <input
