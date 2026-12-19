@@ -13,7 +13,7 @@
  * Debounce de 800ms après la dernière frappe.
  */
 import { useEffect, useRef, useState, useMemo, Fragment } from "react";
-import { MapContainer, TileLayer, Polyline, CircleMarker, Popup, useMap } from "react-leaflet";
+import { MapContainer, TileLayer, Polyline, CircleMarker, Popup, useMap, useMapEvents } from "react-leaflet";
 import L from "leaflet";
 import { FOND_CARTE_ATTRIBUTION, FOND_CARTE_URL } from "@/config/map";
 import { TYPES_IMPACT } from "@/data/types-impact";
@@ -35,6 +35,12 @@ interface Props {
   communeCodePostal?: string;
   communeNom?: string;
   voies: { nom: string; impact: CodeImpact }[];
+  onVoieIdentifiee?: (nom: string) => void;
+}
+
+function ClicCarte({ actif, onClick }: { actif: boolean; onClick: (lat: number, lng: number) => void }) {
+  useMapEvents({ click: (event) => { if (actif) onClick(event.latlng.lat, event.latlng.lng); } });
+  return null;
 }
 
 const IMPACT_COULEURS: Record<string, string> = {};
@@ -333,10 +339,37 @@ async function geocoderApiAdresse(
 
 /* ─── Composant principal ─── */
 
-export default function CarteApercu({ centre, communeCodePostal, communeNom, voies }: Props) {
+export default function CarteApercu({ centre, communeCodePostal, communeNom, voies, onVoieIdentifiee }: Props) {
   const [localisees, setLocalisees] = useState<VoieLocalisee[]>([]);
   const [enChargement, setEnChargement] = useState(false);
+  const [modeIdentification, setModeIdentification] = useState(false);
+  const [identification, setIdentification] = useState<{ lat: number; lng: number; nom?: string; message?: string; chargement: boolean } | null>(null);
   const cacheRef = useRef<Map<string, GeoResult>>(new Map());
+
+  async function identifierAuPoint(lat: number, lng: number) {
+    setIdentification({ lat, lng, chargement: true });
+    try {
+      const url = new URL("https://api-adresse.data.gouv.fr/reverse/");
+      url.search = new URLSearchParams({ lon: String(lng), lat: String(lat), limit: "1" }).toString();
+      const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+      if (response.ok) {
+        const data = await response.json() as { features?: { properties?: { name?: string } }[] };
+        const nom = data.features?.[0]?.properties?.name?.trim();
+        if (nom) { setIdentification({ lat, lng, nom, chargement: false }); return; }
+      }
+    } catch { /* Repli sur OpenStreetMap si la BAN ne répond pas. */ }
+    try {
+      const params = new URLSearchParams({ format: "jsonv2", lat: String(lat), lon: String(lng), zoom: "18", addressdetails: "1" });
+      const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`, { signal: AbortSignal.timeout(8_000) });
+      if (response.ok) {
+        const data = await response.json() as { address?: Record<string, string> };
+        const address = data.address ?? {};
+        const nom = address.road || address.pedestrian || address.path || address.cycleway || address.footway || address.residential || address.service || address.track;
+        if (nom) { setIdentification({ lat, lng, nom, chargement: false }); return; }
+      }
+    } catch { /* Le service de géocodage est indisponible. */ }
+    setIdentification({ lat, lng, message: "Aucun nom de voie trouvé ici. Essayez un point plus proche de la rue ou saisissez son nom manuellement.", chargement: false });
+  }
 
   const voiesKey = useMemo(
     () => voies.map((v) => `${v.nom}|${v.impact}`).join(";;"),
@@ -476,6 +509,9 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
           </span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <button type="button" onClick={() => { setModeIdentification((active) => !active); setIdentification(null); }} style={{ border: 0, borderRadius: 5, padding: "4px 7px", background: modeIdentification ? "#1E3A5F" : "#EBF0F7", color: modeIdentification ? "#fff" : "#1E3A5F", fontSize: 10, fontWeight: 600, cursor: "pointer" }}>
+            {modeIdentification ? "Annuler" : "Identifier une rue"}
+          </button>
           {enChargement && (
             <span style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 10, color: "#6B6A60" }}>
               <Loader2 size={10} style={{ animation: "spin 1s linear infinite" }} />
@@ -502,6 +538,7 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
             attribution={FOND_CARTE_ATTRIBUTION}
             url={FOND_CARTE_URL}
           />
+          <ClicCarte actif={modeIdentification} onClick={(lat, lng) => void identifierAuPoint(lat, lng)} />
           <InitView centre={defaultCenter} />
           <FitVoies voies={localisees} centre={centre} />
 
@@ -586,7 +623,19 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
               </CircleMarker>
             ),
           )}
+          {identification && <CircleMarker center={[identification.lat, identification.lng]} radius={7} pathOptions={{ color: "#1E3A5F", fillColor: "#FFFFFF", fillOpacity: 1, weight: 3 }} />}
         </MapContainer>
+
+        {modeIdentification && <div style={{ position: "absolute", top: 10, left: "50%", transform: "translateX(-50%)", zIndex: 500, background: "#1E3A5F", color: "#fff", padding: "7px 10px", borderRadius: 6, fontSize: 11, boxShadow: "0 2px 8px #0003", pointerEvents: "none", whiteSpace: "nowrap" }}>Cliquez sur la rue à identifier</div>}
+        {identification && <div style={{ position: "absolute", left: 10, bottom: 10, zIndex: 600, width: "min(260px, calc(100% - 20px))", padding: 10, border: "1px solid #E4E1D6", borderRadius: 7, background: "#fff", boxShadow: "0 2px 10px #0002" }}>
+          {identification.chargement ? <p style={{ margin: 0, fontSize: 11, color: "#6B6A60" }}>Recherche du nom de la rue…</p> : <>
+            {identification.nom ? <>
+              <p style={{ margin: "0 0 3px", fontSize: 12, fontWeight: 600, color: "#1C1F1B" }}>{identification.nom}</p>
+              <p style={{ margin: "0 0 7px", fontSize: 9, color: "#6B6A60" }}>Nom indicatif : vérifiez-le avec la signalisation ou les services de la commune.</p>
+              <button type="button" onClick={() => { onVoieIdentifiee?.(identification.nom!); setModeIdentification(false); setIdentification(null); }} style={{ width: "100%", padding: "6px 8px", border: 0, borderRadius: 5, background: "#1E3A5F", color: "#fff", cursor: "pointer", fontSize: 10, fontWeight: 600 }}>Ajouter au formulaire</button>
+            </> : <p style={{ margin: 0, fontSize: 10, color: "#92400E" }}>{identification.message}</p>}
+          </>}
+        </div>}
 
         {/* Placeholder quand aucune voie */}
         {voies.filter((v) => v.nom.trim().length >= 3).length === 0 && !enChargement && (
@@ -594,6 +643,7 @@ export default function CarteApercu({ centre, communeCodePostal, communeNom, voi
             position: "absolute", bottom: 12, left: 12, right: 12,
             background: "rgba(255,255,255,0.92)", borderRadius: 6,
             padding: "10px 14px", backdropFilter: "blur(4px)", textAlign: "center",
+            pointerEvents: "none",
           }}>
             <p style={{ fontSize: 11, color: "#6B6A60", margin: 0 }}>
               Ajoutez des voies impactees dans le formulaire pour les voir apparaitre sur la carte.
