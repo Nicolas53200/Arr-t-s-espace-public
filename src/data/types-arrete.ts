@@ -32,6 +32,7 @@ export const TYPES_ARRETE: TypeArrete[] = [
       { id: "date_debut", label: "Début", type: "datetime" },
       { id: "date_fin", label: "Fin", type: "datetime" },
       { id: "enlevement", label: "Enlèvement des véhicules", type: "bool" },
+      { id: "delai_signalisation", label: "Délai de pose des panneaux", type: "texte", placeholder: "Ex. 48 heures avant le début de la mesure" },
     ],
   },
   {
@@ -130,6 +131,7 @@ export const TYPES_ARRETE: TypeArrete[] = [
       { id: "date_debut", label: "Début", type: "datetime" },
       { id: "date_fin", label: "Fin", type: "datetime" },
       { id: "vehicule", label: "Véhicule", type: "select", options: ["< 10m³", "10–20m³", "> 20m³"] },
+      { id: "delai_signalisation", label: "Délai de pose des panneaux", type: "texte", placeholder: "Ex. 48 heures avant le déménagement" },
     ],
   },
   {
@@ -224,3 +226,4 @@ export const TYPES_ARRETE: TypeArrete[] = [
     ],
   },
 ];
+
