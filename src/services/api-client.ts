@@ -200,8 +200,8 @@ export const apiClient = {
     return request<T>("PATCH", path, body, options);
   },
 
-  delete<T>(path: string, options?: RequestOptions): Promise<T> {
-    return request<T>("DELETE", path, undefined, options);
+  delete<T>(path: string, body?: unknown, options?: RequestOptions): Promise<T> {
+    return request<T>("DELETE", path, body, options);
   },
 
   /** Téléchargement binaire (PDF, CSV, etc.) */
