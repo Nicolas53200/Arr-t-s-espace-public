@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Building2, Copy, Edit2, LogOut, Plus, ToggleLeft, ToggleRight, Trash2 } from "lucide-react";
 import { PlatformService, type NewPlatformTenant, type PlatformTenant } from "@/services/platform.service";
+import { ApiError } from "@/services/api-client";
 
 const card: React.CSSProperties = { background: "#fff", border: "1px solid #E4E1D6", borderRadius: 10, padding: 20 };
 
@@ -11,7 +12,6 @@ export function PlatformLoginPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
-  if (localStorage.getItem("platform_token")) return <Navigate to="/super-admin" replace />;
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try { await PlatformService.login(email, password); navigate("/super-admin", { replace: true }); }
@@ -51,7 +51,14 @@ export function PlatformAdminPage() {
   async function refresh() {
     setLoading(true); setError("");
     try { const r = await PlatformService.tenants(); setTenants(r.data ?? []); }
-    catch (e) { setError(e instanceof Error ? e.message : "Impossible de charger les communes."); }
+    catch (e) {
+      if (e instanceof ApiError && e.status === 403) {
+        PlatformService.logout();
+        navigate("/platform/login", { replace: true });
+        return;
+      }
+      setError(e instanceof Error ? e.message : "Impossible de charger les communes.");
+    }
     finally { setLoading(false); }
   }
   useEffect(() => { void refresh(); }, []);
