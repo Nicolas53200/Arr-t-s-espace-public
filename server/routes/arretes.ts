@@ -169,6 +169,7 @@ router.get("/:id/pdf", requireAuth, async (req: AuthenticatedRequest, res: Respo
         troncons: arrete.troncons.map((t) => ({ voie_id: t.voie_id, impact: t.impact, label: t.label, coordonnees: t.coordonnees, geometrie_type: t.geometrie_type })),
         annotations_carte: arrete.annotations_carte,
         donnees_formulaire: arrete.donnees_formulaire,
+        recurrence: arrete.recurrence,
         cree_par: arrete.cree_par,
         statut: arrete.statut,
       },
