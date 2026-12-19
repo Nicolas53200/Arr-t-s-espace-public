@@ -149,6 +149,9 @@ router.get("/:id/pdf", requireAuth, async (req: AuthenticatedRequest, res: Respo
       code_postal: tenantRow.code_postal,
       adresse: tenantRow.adresse,
       logo: typeof tenantRow.configuration.logo === "string" ? tenantRow.configuration.logo : undefined,
+      tampon: typeof tenantRow.configuration.tampon === "string" ? tenantRow.configuration.tampon : undefined,
+      nom_maire: typeof tenantRow.configuration.nom_maire === "string" ? tenantRow.configuration.nom_maire : undefined,
+      titre_maire: typeof tenantRow.configuration.titre_maire === "string" ? tenantRow.configuration.titre_maire : undefined,
     };
     const referencesNationales = (arrete.references_nationales_snapshot ?? []).map((reference) => ({
       label: reference.title,
@@ -166,9 +169,16 @@ router.get("/:id/pdf", requireAuth, async (req: AuthenticatedRequest, res: Respo
         date_debut: arrete.date_debut,
         date_fin: arrete.date_fin,
         voies: arrete.voies,
-        troncons: arrete.troncons.map((t) => ({ voie_id: t.voie_id, impact: t.impact, label: t.label, coordonnees: t.coordonnees, geometrie_type: t.geometrie_type })),
+        troncons: arrete.troncons.map((t) => ({ voie_id: t.voie_id, impact: t.impact, label: t.label, segment_debut: t.segment_debut, segment_fin: t.segment_fin, coordonnees: t.coordonnees, geometrie_type: t.geometrie_type })),
         annotations_carte: arrete.annotations_carte,
         donnees_formulaire: arrete.donnees_formulaire,
+        signature: arrete.signature,
+        considerants: arrete.considerants,
+        derogations: arrete.derogations,
+        articles_personnalises: arrete.articles_personnalises,
+        clause_fourriere: arrete.clause_fourriere,
+        clause_recours: arrete.clause_recours,
+        perimetre: arrete.perimetre,
         recurrence: arrete.recurrence,
         cree_par: arrete.cree_par,
         statut: arrete.statut,
@@ -412,3 +422,4 @@ router.get("/export/csv", requireAuth, async (req: AuthenticatedRequest, res: Re
 });
 
 export default router;
+
