@@ -156,6 +156,7 @@ router.patch("/tenants/:id", requirePlatformAdmin, async (req: AuthenticatedRequ
           [tenant.id, adminEmail, adminNom, empreinteJeton(rawToken), req.user!.id],
         );
       }
+    }
     await client.query(
       "UPDATE tenants SET nom=$1, code_postal=$2, siren=$3 WHERE id=$4",
       [nom, codePostal, siren, tenant.id],
