@@ -59,11 +59,14 @@ export default function LandingPage() {
   ];
 
   return (
-    <div style={{ minHeight: "100svh", display: "flex", flexDirection: "column", overflowX: "hidden", background: "linear-gradient(135deg, #F8FAFC 0%, #EBF0F7 55%, #FAFAF7 100%)" }}>
+    <div style={{ minHeight: "100svh", display: "flex", flexDirection: "column", overflowX: "hidden", isolation: "isolate", position: "relative", background: "radial-gradient(circle at 88% 16%, rgba(37,99,235,0.11), transparent 340px), linear-gradient(135deg, #F8FAFC 0%, #EBF0F7 55%, #FAFAF7 100%)" }}>
+      <div aria-hidden="true" style={{ position: "absolute", zIndex: 0, top: "5%", right: isMobile ? "3%" : "5%", width: isMobile ? 185 : "clamp(260px, 28vw, 390px)", aspectRatio: "1", opacity: 0.055, pointerEvents: "none" }}>
+        <img src="/actes360.ico" alt="" style={{ display: "block", width: "100%", height: "100%", objectFit: "contain" }} />
+      </div>
       {/* Header bar */}
-      <div style={{ width: "100%", boxSizing: "border-box", display: "flex", justifyContent: "space-between", alignItems: "center", padding: isMobile ? "10px 18px" : "10px clamp(24px, 4vw, 56px)", maxWidth: 1320, margin: "0 auto" }}>
+      <div style={{ position: "relative", zIndex: 1, width: "100%", boxSizing: "border-box", display: "flex", justifyContent: "space-between", alignItems: "center", padding: isMobile ? "8px 18px" : "8px clamp(24px, 4vw, 56px)", maxWidth: 1320, margin: "0 auto" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: 32, objectFit: "contain" }} />
+          <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: isMobile ? 42 : 62, width: isMobile ? 96 : 140, objectFit: "contain" }} />
         </div>
         {ENV.USE_MOCK && <button
           onClick={() => setShowSuperAdmin(true)}
@@ -74,7 +77,7 @@ export default function LandingPage() {
         </button>}
       </div>
 
-      <main style={{ flex: 1, width: "100%", maxWidth: 1320, boxSizing: "border-box", display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1fr) minmax(420px, 0.95fr)", alignItems: "center", gap: isMobile ? 22 : 52, padding: isMobile ? "18px 18px 24px" : "12px clamp(24px, 4vw, 56px)", margin: "0 auto" }}>
+      <main style={{ position: "relative", zIndex: 1, flex: 1, width: "100%", maxWidth: 1320, boxSizing: "border-box", display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1fr) minmax(420px, 0.95fr)", alignItems: "center", gap: isMobile ? 22 : 52, padding: isMobile ? "18px 18px 24px" : "12px clamp(24px, 4vw, 56px)", margin: "0 auto" }}>
       {/* Hero and access */}
       <section style={{ textAlign: isMobile ? "center" : "left", maxWidth: 620, width: "100%", margin: "0 auto" }}>
         <div style={{ marginBottom: 18 }}>
@@ -170,9 +173,9 @@ export default function LandingPage() {
       </main>
 
       {/* Footer */}
-      <footer style={{ textAlign: "center", padding: isMobile ? "10px 16px 14px" : "8px 20px 10px", borderTop: "1px solid #E4E1D6", background: "rgba(255,255,255,0.38)" }}>
+      <footer style={{ position: "relative", zIndex: 1, textAlign: "center", padding: isMobile ? "10px 16px 14px" : "8px 20px 10px", borderTop: "1px solid #E4E1D6", background: "rgba(255,255,255,0.38)" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 3 }}>
-          <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: 20, objectFit: "contain" }} />
+          <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: 26, width: 58, objectFit: "contain" }} />
         </div>
         <p style={{ fontSize: 10, color: "#A6A399", margin: 0 }}>
           Actes360 est un produit Ignis Nova — Ignis Innovation
