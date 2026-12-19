@@ -25,7 +25,9 @@ interface AlerteAdjacente {
   distance: number;
 }
 
-type DrawMode = "select" | "line" | "polygon" | "annotation";
+type DrawMode = "select" | "identify" | "line" | "polygon" | "annotation";
+
+interface IdentificationRue { lat: number; lng: number; nom?: string; precision?: string; erreur?: string; chargement: boolean; }
 
 interface Props {
   troncons: Troncon[];
@@ -127,7 +129,7 @@ function DrawHandler({
 }) {
   useMapEvents({
     click(e) {
-      if (mode === "select") return;
+      if (mode === "select" || mode === "identify") return;
       const pt: [number, number] = [e.latlng.lng, e.latlng.lat];
       if (mode === "annotation" && getAnnotationInfo(annotationType).forme === "point") {
         onFinishAnnotation(annotationType, [pt]);
@@ -136,7 +138,7 @@ function DrawHandler({
       setPoints([...points, pt]);
     },
     dblclick(e) {
-      if (mode === "select" || points.length < 2) return;
+      if (mode === "select" || mode === "identify" || points.length < 2) return;
       e.originalEvent.preventDefault();
       if (mode === "annotation") {
         onFinishAnnotation(annotationType, points);
@@ -167,6 +169,11 @@ function DrawHandler({
       ))}
     </>
   );
+}
+
+function IdentifyHandler({ mode, onIdentify }: { mode: DrawMode; onIdentify: (lat: number, lng: number) => void }) {
+  useMapEvents({ click(event) { if (mode === "identify") onIdentify(event.latlng.lat, event.latlng.lng); } });
+  return null;
 }
 
 function distSq(a: number[], b: number[]): number {
@@ -454,11 +461,12 @@ async function tracerRueOverpass(
   }
 }
 
-function SearchBarAuto({ onSelect, onAutoTrace, codePostal, communeNom }: {
+function SearchBarAuto({ onSelect, onAutoTrace, codePostal, communeNom, identifiedRequest }: {
   onSelect: (lat: number, lng: number) => void;
   onAutoTrace: (coords: [number, number][], label: string) => void;
   codePostal?: string;
   communeNom?: string;
+  identifiedRequest: { id: number; nom: string } | null;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<NominatimResult[]>([]);
@@ -506,6 +514,14 @@ function SearchBarAuto({ onSelect, onAutoTrace, codePostal, communeNom }: {
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => doSearch(value), 300);
   }
+
+  useEffect(() => {
+    if (!identifiedRequest) return;
+    setQuery(identifiedRequest.nom);
+    setResults([]);
+    setResultatsAdresse([]);
+    doSearch(identifiedRequest.nom);
+  }, [identifiedRequest?.id]);
 
   function pickCenter(r: NominatimResult) {
     onSelect(parseFloat(r.lat), parseFloat(r.lon));
@@ -731,6 +747,8 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
   const [deviationLoading, setDeviationLoading] = useState(false);
   const [deviationError, setDeviationError] = useState("");
   const [communeCentre, setCommuneCentre] = useState<[number, number] | null>(null);
+  const [identificationRue, setIdentificationRue] = useState<IdentificationRue | null>(null);
+  const [identifiedRequest, setIdentifiedRequest] = useState<{ id: number; nom: string } | null>(null);
   const [initialTraceProgress, setInitialTraceProgress] = useState<{ done: number; total: number } | null>(null);
   const cancelledInitialTraces = useRef(new Set<string>());
   const onAddRef = useRef(onAdd);
@@ -756,6 +774,39 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
       .catch(() => {});
     return () => controller.abort();
   }, [centre, communeNom]);
+
+  const identifyRoadAt = useCallback(async (lat: number, lng: number) => {
+    setIdentificationRue({ lat, lng, chargement: true });
+    setSearchTarget([lat, lng]);
+    try {
+      const params = new URLSearchParams({ lon: String(lng), lat: String(lat), limit: "1" });
+      const response = await fetch(`https://api-adresse.data.gouv.fr/reverse/?${params}`, { signal: AbortSignal.timeout(8_000) });
+      if (response.ok) {
+        const data = await response.json() as { features?: { properties?: { name?: string; city?: string } }[] };
+        const props = data.features?.[0]?.properties;
+        if (props?.name?.trim()) {
+          setIdentificationRue({ lat, lng, nom: props.name.trim(), precision: props.city ? `${props.city} · nom proposé par la Base Adresse Nationale` : "Nom proposé par la Base Adresse Nationale", chargement: false });
+          return;
+        }
+      }
+    } catch { /* Recours OpenStreetMap ci-dessous. */ }
+    try {
+      const params = new URLSearchParams({ format: "jsonv2", lat: String(lat), lon: String(lng), zoom: "18", addressdetails: "1" });
+      const response = await fetch(`https://nominatim.openstreetmap.org/reverse?${params}`, { signal: AbortSignal.timeout(8_000) });
+      if (response.ok) {
+        const data = await response.json() as { display_name?: string; address?: Record<string, string> };
+        const address = data.address ?? {};
+        const nom = address.road || address.pedestrian || address.path || address.cycleway || address.footway || address.residential || address.service || address.track;
+        if (nom) {
+          setIdentificationRue({ lat, lng, nom, precision: "Nom proposé par OpenStreetMap · à vérifier sur place", chargement: false });
+          return;
+        }
+        setIdentificationRue({ lat, lng, precision: data.display_name, erreur: "Aucun nom de voie n’a été trouvé à cet endroit.", chargement: false });
+        return;
+      }
+    } catch { /* Le tracé manuel reste possible. */ }
+    setIdentificationRue({ lat, lng, erreur: "Impossible d’obtenir un nom ici. Vous pouvez tracer la voie et la nommer manuellement.", chargement: false });
+  }, []);
 
   const mapCentre = centre ?? communeCentre ?? [46.6, 2.2];
 
@@ -930,7 +981,7 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
     return troncons.filter((t) => t.coordonnees && t.coordonnees.length >= 2);
   }, [troncons]);
 
-  const isDrawing = mode !== "select";
+  const isDrawing = mode === "line" || mode === "polygon" || mode === "annotation";
 
   return (
     <div style={{ display: "grid", gridTemplateColumns: "1fr 280px", gap: 14, alignItems: "start" }}>
@@ -949,6 +1000,19 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
             }}
           >
             <MousePointer size={12} /> Selection
+          </button>
+          <button
+            onClick={() => { setMode("identify"); setDrawPoints([]); setIdentificationRue(null); }}
+            style={{
+              display: "flex", alignItems: "center", gap: 4, padding: "6px 12px",
+              borderRadius: 6, fontSize: 11, fontWeight: 500, cursor: "pointer",
+              background: mode === "identify" ? "#1E3A5F" : "#FFFFFF",
+              color: mode === "identify" ? "#FAFAF7" : "#1C1F1B",
+              border: `1px solid ${mode === "identify" ? "#1E3A5F" : "#E4E1D6"}`,
+              fontFamily: "'IBM Plex Sans', sans-serif",
+            }}
+          >
+            <MapPin size={12} /> Identifier une rue
           </button>
           <button
             onClick={() => { setMode("line"); setDrawPoints([]); }}
@@ -990,6 +1054,13 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
             <MapPin size={12} /> Annoter le plan
           </button>
         </div>
+
+        {mode === "identify" && (
+          <div style={{ marginBottom: 10, padding: "8px 12px", background: "#EBF0F7", borderRadius: 7, border: "1px solid #C8D6E5", fontSize: 11, color: "#1E3A5F" }}>
+            Cliquez sur la voie à identifier. Le nom proposé est indicatif : vérifiez-le avant de l’utiliser dans l’arrêté.
+            <button onClick={() => setMode("select")} style={{ marginLeft: 8, border: 0, background: "transparent", color: "#1E3A5F", textDecoration: "underline", cursor: "pointer" }}>Terminer</button>
+          </div>
+        )}
 
         {/* Drawing controls */}
         {isDrawing && (
@@ -1073,7 +1144,7 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
             key={`${mapCentre[0]}-${mapCentre[1]}`}
             center={mapCentre}
             zoom={16}
-            style={{ height: "100%", width: "100%", cursor: isDrawing ? "crosshair" : "grab" }}
+            style={{ height: "100%", width: "100%", cursor: isDrawing || mode === "identify" ? "crosshair" : "grab" }}
             scrollWheelZoom={true}
             doubleClickZoom={false}
           >
@@ -1094,6 +1165,10 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
               onFinish={finishDraw}
               onFinishAnnotation={finishAnnotation}
             />
+            <IdentifyHandler mode={mode} onIdentify={identifyRoadAt} />
+            {identificationRue && <Marker position={[identificationRue.lat, identificationRue.lng]}>
+              <Popup>{identificationRue.nom ? <><strong>{identificationRue.nom}</strong><br />Nom indicatif à vérifier</> : "Point sélectionné pour identification"}</Popup>
+            </Marker>}
 
             {annotations.map((annotation) => {
               const info = getAnnotationInfo(annotation.type);
@@ -1235,7 +1310,25 @@ export default function CarteDessin({ troncons, onAdd, onRemove, onUpdateImpact,
 
       {/* Side panel */}
       <div>
-        <SearchBarAuto onSelect={handleSearch} onAutoTrace={handleAutoTrace} codePostal={communeCodePostal} communeNom={communeNom} />
+        <SearchBarAuto onSelect={handleSearch} onAutoTrace={handleAutoTrace} codePostal={communeCodePostal} communeNom={communeNom} identifiedRequest={identifiedRequest} />
+
+        {identificationRue && (
+          <div style={{ marginBottom: 10, padding: 10, border: "1px solid #C8D6E5", borderRadius: 7, background: "#F5F8FC" }}>
+            <p style={{ margin: "0 0 5px", fontSize: 10, fontWeight: 600, color: "#1E3A5F", textTransform: "uppercase", letterSpacing: "0.06em" }}>Identification au point choisi</p>
+            {identificationRue.chargement ? <p style={{ margin: 0, fontSize: 11, color: "#6B6A60" }}>Recherche du nom de la voie…</p> : <>
+              {identificationRue.nom ? <>
+                <p style={{ margin: "0 0 3px", fontSize: 12, fontWeight: 600, color: "#1C1F1B" }}>{identificationRue.nom}</p>
+                <p style={{ margin: "0 0 8px", fontSize: 9, color: "#6B6A60" }}>{identificationRue.precision}. Confirmez le nom avec la signalisation ou les services de la commune.</p>
+                <button onClick={() => { setIdentifiedRequest({ id: Date.now(), nom: identificationRue.nom! }); setMode("select"); }} style={{ width: "100%", padding: "6px 8px", borderRadius: 5, border: 0, background: "#1E3A5F", color: "#fff", cursor: "pointer", fontSize: 10, fontWeight: 600, fontFamily: "'IBM Plex Sans', sans-serif" }}>Rechercher cette voie</button>
+              </> : <>
+                <p style={{ margin: "0 0 5px", fontSize: 10, color: "#92400E" }}>{identificationRue.erreur}</p>
+                {identificationRue.precision && <p style={{ margin: "0 0 8px", fontSize: 9, color: "#6B6A60" }}>{identificationRue.precision}</p>}
+                <button onClick={() => { setLabelInput(""); setMode("line"); setDrawPoints([[identificationRue.lng, identificationRue.lat]]); }} style={{ width: "100%", padding: "6px 8px", borderRadius: 5, border: "1px solid #E4E1D6", background: "#fff", color: "#1E3A5F", cursor: "pointer", fontSize: 10, fontWeight: 600, fontFamily: "'IBM Plex Sans', sans-serif" }}>Tracer ici et saisir le nom manuellement</button>
+              </>}
+            </>}
+          </div>
+        )}
+
 
         {/* Impact selector for auto-trace */}
         <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 10 }}>
