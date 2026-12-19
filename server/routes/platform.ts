@@ -138,25 +138,24 @@ router.patch("/tenants/:id", requirePlatformAdmin, async (req: AuthenticatedRequ
         [tenant.id],
       );
       const pending = pendingResult.rows[0];
-      if (!pending || pending.nom !== adminNom || pending.email.toLowerCase() !== adminEmail) {
-        const rawToken = creerJeton();
-        invitationUrl = lienApplication("/invitation", rawToken);
-        if (pending) {
-          await client.query(
-            `UPDATE user_invitations SET nom=$1, email=$2, token_hash=$3,
-               expires_at=now() + interval '72 hours', created_at=now()
-             WHERE tenant_id=$4 AND id=$5`,
-            [adminNom, adminEmail, empreinteJeton(rawToken), tenant.id, pending.id],
-          );
-        } else {
-          await client.query(
-            `INSERT INTO user_invitations (tenant_id, email, nom, role, token_hash, expires_at, invited_by)
-             VALUES ($1, $2, $3, 'admin', $4, now() + interval '72 hours', $5)`,
-            [tenant.id, adminEmail, adminNom, empreinteJeton(rawToken), req.user!.id],
-          );
-        }
+      // Reissuing by saving unchanged admin details lets the platform
+      // super-admin recover an invitation link if mail delivery failed.
+      const rawToken = creerJeton();
+      invitationUrl = lienApplication("/invitation", rawToken);
+      if (pending) {
+        await client.query(
+          `UPDATE user_invitations SET nom=$1, email=$2, token_hash=$3,
+             expires_at=now() + interval '72 hours', created_at=now()
+           WHERE tenant_id=$4 AND id=$5`,
+          [adminNom, adminEmail, empreinteJeton(rawToken), tenant.id, pending.id],
+        );
+      } else {
+        await client.query(
+          `INSERT INTO user_invitations (tenant_id, email, nom, role, token_hash, expires_at, invited_by)
+           VALUES ($1, $2, $3, 'admin', $4, now() + interval '72 hours', $5)`,
+          [tenant.id, adminEmail, adminNom, empreinteJeton(rawToken), req.user!.id],
+        );
       }
-    }
     await client.query(
       "UPDATE tenants SET nom=$1, code_postal=$2, siren=$3 WHERE id=$4",
       [nom, codePostal, siren, tenant.id],
