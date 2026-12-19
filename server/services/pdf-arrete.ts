@@ -40,40 +40,48 @@ const COULEURS = {
   fond: "#F4F2EC",
 };
 
-function formatDateFr(d: string): string {
+function formatDateFr(d: string, avecHeure = false): string {
   if (!d) return "—";
-  try {
-    return new Date(d).toLocaleDateString("fr-FR", {
-      day: "2-digit",
-      month: "long",
-      year: "numeric",
-    });
-  } catch {
-    return d;
-  }
+  const match = d.match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (!match) return d;
+  const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12);
+  const partieDate = date.toLocaleDateString("fr-FR", { day: "2-digit", month: "long", year: "numeric" });
+  if (!avecHeure || !match[4]) return partieDate;
+  return `${partieDate} à ${Number(match[4])} h${match[5] === "00" ? "" : ` ${match[5]}`}`;
 }
 
-function recurrenceTexte(recurrence?: Recurrence): string {
+function heureDepuisDate(date?: string): string | undefined {
+  return date?.match(/T(\d{2}:\d{2})/)?.[1];
+}
+
+function formaterHeure(v?: string): string {
+  return v && /^\d{2}:\d{2}$/.test(v) ? `${Number(v.slice(0, 2))} h${v.slice(3) === "00" ? "" : ` ${v.slice(3)}`}` : "";
+}
+
+function recurrenceTexte(recurrence?: Recurrence, dateDebut?: string, dateFin?: string): string {
   if (!recurrence) return "";
   if (recurrence.type === "permanent") return "en permanence";
   if (recurrence.type === "hebdomadaire") {
     const ordre = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"] as const;
     const jours = ordre.filter((jour) => recurrence.jours?.includes(jour));
     const joursTexte = jours.length === 0 ? "les jours hebdomadaires à préciser" : `chaque ${jours.length === 2 ? jours.join(" et ") : jours.length > 2 ? `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}` : jours[0]}`;
-    const heure = (v?: string) => v && /^\\d{2}:\\d{2}$/.test(v) ? `${Number(v.slice(0, 2))} h${v.slice(3) === "00" ? "" : ` ${v.slice(3)}`}` : "";
-    const debut = heure(recurrence.heure_debut), fin = heure(recurrence.heure_fin);
+    const debut = formaterHeure(recurrence.heure_debut ?? heureDepuisDate(dateDebut));
+    const fin = formaterHeure(recurrence.heure_fin ?? heureDepuisDate(dateFin));
     return debut && fin ? `${joursTexte}, de ${debut} à ${fin}` : joursTexte;
   }
   if (recurrence.type === "mensuel") {
     const jours = [...(recurrence.jours_mois ?? [])].sort((a, b) => a - b).map((jour) => jour === 1 ? "1er" : String(jour));
     const joursTexte = jours.length === 0 ? "les jours du mois à préciser" : `${jours.length > 1 ? "les" : "le"} ${jours.length === 2 ? jours.join(" et ") : jours.length > 2 ? `${jours.slice(0, -1).join(", ")} et ${jours[jours.length - 1]}` : jours[0]} de chaque mois`;
-    const heure = (v?: string) => v && /^\\d{2}:\\d{2}$/.test(v) ? `${Number(v.slice(0, 2))} h${v.slice(3) === "00" ? "" : ` ${v.slice(3)}`}` : "";
-    const debut = heure(recurrence.heure_debut), fin = heure(recurrence.heure_fin);
+    const debut = formaterHeure(recurrence.heure_debut ?? heureDepuisDate(dateDebut));
+    const fin = formaterHeure(recurrence.heure_fin ?? heureDepuisDate(dateFin));
     return debut && fin ? `${joursTexte}, de ${debut} à ${fin}` : joursTexte;
   }
   const mois = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
   const debut = Number(recurrence.mois_debut), fin = Number(recurrence.mois_fin);
-  return debut >= 1 && debut <= 12 && fin >= 1 && fin <= 12 ? `chaque année, de ${mois[debut - 1]} à ${mois[fin - 1]}` : "la période annuelle à préciser";
+  const periode = debut >= 1 && debut <= 12 && fin >= 1 && fin <= 12 ? `chaque année, de ${mois[debut - 1]} à ${mois[fin - 1]}` : "la période annuelle à préciser";
+  const heureDebut = formaterHeure(heureDepuisDate(dateDebut));
+  const heureFin = formaterHeure(heureDepuisDate(dateFin));
+  return heureDebut && heureFin ? `${periode}, de ${heureDebut} à ${heureFin}` : periode;
 }
 
 export async function genererPdfArrete(
@@ -205,7 +213,7 @@ export async function genererPdfArrete(
     .moveDown(0.3)
     .fontSize(9)
     .text(
-      `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)}.`,
+      `Du ${formatDateFr(arrete.date_debut, !arrete.recurrence)} au ${formatDateFr(arrete.date_fin, !arrete.recurrence)}.`,
       { indent: 20 },
     )
     .moveDown(0.3);
