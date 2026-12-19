@@ -40,6 +40,8 @@ interface VoieDeclaree {
   debut: string;
   fin: string;
   impact: CodeImpact;
+  coordonnees?: [number, number][];
+  geometrie_type?: "LineString" | "Polygon";
 }
 
 /* ---------- styles inline erreur ---------- */
@@ -115,6 +117,8 @@ export default function NouveauArretePage() {
         debut: t.segment_debut ?? "",
         fin: t.segment_fin ?? "",
         impact: t.impact,
+        coordonnees: t.coordonnees,
+        geometrie_type: t.geometrie_type,
       }));
     }
     return [];
@@ -520,6 +524,79 @@ export default function NouveauArretePage() {
     toast.success(`« ${nom} » ajoutée aux voies impactées.`);
   }
 
+  function ajouterTraceDepuisCarte(trace: { nom: string; points: [number, number][]; geometrie_type: "LineString" | "Polygon" }) {
+    const id = Date.now();
+    const voieId = `draw_${id}`;
+    const code = typeArrete?.code;
+    const impact: CodeImpact = code === "stationnement_interdit" || code === "demenagement"
+      ? "stationnement_interdit"
+      : code === "occupation_dp" || code === "marche" || code === "pietonnisation" || code === "zone_30"
+        ? "zone_reservee"
+        : code === "alternat" ? "deviation" : "circulation_interdite";
+    const label = trace.nom.trim() || (trace.geometrie_type === "Polygon" ? "Zone concernée" : "Voie à préciser");
+    const troncon: Troncon = {
+      voie_id: voieId,
+      impact,
+      origine: "manuel",
+      coordonnees: trace.points,
+      geometrie_type: trace.geometrie_type,
+      label,
+    };
+    setVoiesDeclarees((prev) => [...prev, {
+      id,
+      nom: label,
+      touteRue: trace.geometrie_type !== "LineString",
+      debut: "",
+      fin: "",
+      impact,
+      coordonnees: trace.points,
+      geometrie_type: trace.geometrie_type,
+    }]);
+    setPhases((prev) => prev.map((phase, index) => index === 0 ? { ...phase, troncons: [...phase.troncons, troncon] } : phase));
+    toast.success(`${trace.geometrie_type === "Polygon" ? "Zone" : "Portion de voie"} ajoutée au formulaire et au plan.`);
+  }
+
+  function modifierNomVoie(id: number, nom: string) {
+    setVoiesDeclarees((prev) => prev.map((voie) => voie.id === id ? { ...voie, nom } : voie));
+    setPhases((prev) => prev.map((phase) => ({
+      ...phase,
+      troncons: phase.troncons.map((troncon) => troncon.voie_id === `draw_${id}` ? { ...troncon, label: nom } : troncon),
+    })));
+  }
+
+  function supprimerVoieDeclaree(id: number) {
+    setVoiesDeclarees((prev) => prev.filter((voie) => voie.id !== id));
+    setPhases((prev) => prev.map((phase) => ({ ...phase, troncons: phase.troncons.filter((troncon) => troncon.voie_id !== `draw_${id}`) })));
+  }
+
+  function modifierImpactVoie(id: number, impact: CodeImpact) {
+    setVoiesDeclarees((prev) => prev.map((voie) => voie.id === id ? { ...voie, impact } : voie));
+    setPhases((prev) => prev.map((phase) => ({
+      ...phase,
+      troncons: phase.troncons.map((troncon) => troncon.voie_id === `draw_${id}` ? { ...troncon, impact } : troncon),
+    })));
+  }
+
+  function modifierBorneVoie(id: number, borne: "debut" | "fin", valeur: string) {
+    setVoiesDeclarees((prev) => prev.map((voie) => voie.id === id ? { ...voie, [borne]: valeur, touteRue: false } : voie));
+    setPhases((prev) => prev.map((phase) => ({
+      ...phase,
+      troncons: phase.troncons.map((troncon) => troncon.voie_id === `draw_${id}`
+        ? { ...troncon, [borne === "debut" ? "segment_debut" : "segment_fin"]: valeur }
+        : troncon),
+    })));
+  }
+
+  function modifierTouteRueVoie(id: number, touteRue: boolean) {
+    setVoiesDeclarees((prev) => prev.map((voie) => voie.id === id ? { ...voie, touteRue, debut: "", fin: "" } : voie));
+    setPhases((prev) => prev.map((phase) => ({
+      ...phase,
+      troncons: phase.troncons.map((troncon) => troncon.voie_id === `draw_${id}`
+        ? { ...troncon, segment_debut: "", segment_fin: "" }
+        : troncon),
+    })));
+  }
+
   async function enregistrerBrouillon() {
     if (enregistrementBrouillon) return;
     setEnregistrementBrouillon(true);
@@ -826,6 +903,7 @@ export default function NouveauArretePage() {
           )}
           {/* Voies impactees */}
           <div style={{ border: "1px solid #E4E1D6", borderRadius: 7, padding: 12, marginBottom: 14 }}>
+            <p style={{ fontSize: 10, color: "#6B6A60", margin: "0 0 8px" }}>Saisissez les rues dans les champs, ou identifiez-les et tracez leurs portions ou leurs zones sur la carte. Les deux méthodes alimentent le même arrêté.</p>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 9 }}>
               <p style={{ fontWeight: 600, fontSize: 12, margin: 0, display: "flex", alignItems: "center", gap: 4 }}>
                 <Map size={12} /> Voies impactees <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span>
@@ -859,26 +937,31 @@ export default function NouveauArretePage() {
               {voiesDeclarees.map((v, i) => (
                 <div key={v.id} style={{ background: "#FAFAF7", border: "1px solid #E4E1D6", borderRadius: 6, padding: "8px 10px", borderLeft: `3px solid ${TYPES_IMPACT.find((ti) => ti.code === v.impact)?.couleur ?? "#6B6A60"}` }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                    <span style={{ fontSize: 11, fontWeight: 500, color: "#1C1F1B" }}>Voie {i + 1} <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span></span>
-                    <button onClick={() => setVoiesDeclarees((prev) => prev.filter((_, j) => j !== i))} style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#A6A399" }}><X size={11} /></button>
+                    <span style={{ fontSize: 11, fontWeight: 500, color: "#1C1F1B" }}>{v.geometrie_type === "Polygon" ? "Zone" : v.geometrie_type === "LineString" ? "Portion" : "Voie"} {i + 1} <span aria-hidden="true" style={{ color: "#B91C1C" }}>*</span></span>
+                    <button onClick={() => supprimerVoieDeclaree(v.id) style={{ background: "none", border: "none", cursor: "pointer", padding: 2, color: "#A6A399" }}><X size={11} /></button>
                   </div>
                   <div style={{ marginBottom: 6 }}>
                     <input
                       type="text"
                       required
                       aria-required="true"
-                      placeholder="Nom de la rue (ex. Rue de la Republique)"
+                      placeholder={v.geometrie_type === "Polygon" ? "Nom de la zone ou place" : "Nom de la rue (ex. Rue de la Republique)"}
                       value={v.nom}
-                      onChange={(e) => setVoiesDeclarees((prev) => prev.map((vd, j) => j === i ? { ...vd, nom: e.target.value } : vd))}
+                      onChange={(e) => modifierNomVoie(v.id, e.target.value)}
                       style={{ width: "100%", fontSize: 11, padding: "5px 8px", borderRadius: 4, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif" }}
                     />
                   </div>
-                  <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+                  {v.geometrie_type === "Polygon" ? <p style={{ fontSize: 10, color: "#6B6A60", margin: "0 0 6px" }}>Périmètre dessiné directement sur la carte.</p> : v.geometrie_type === "LineString" ? <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+                    <span style={{ fontSize: 10, color: "#6B6A60" }}>Portion dessinée · n°</span>
+                    <input type="text" placeholder="Du" aria-label="Numéro de début de portion" value={v.debut} onChange={(e) => modifierBorneVoie(v.id, "debut", e.target.value)} style={{ width: 65, fontSize: 11, padding: "4px 6px", borderRadius: 4, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif" }} />
+                    <span style={{ fontSize: 11, color: "#6B6A60" }}>au</span>
+                    <input type="text" placeholder="Au" aria-label="Numéro de fin de portion" value={v.fin} onChange={(e) => modifierBorneVoie(v.id, "fin", e.target.value)} style={{ width: 65, fontSize: 11, padding: "4px 6px", borderRadius: 4, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif" }} />
+                  </div> : <div style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
                     <label style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 11, cursor: "pointer" }}>
                       <input
                         type="checkbox"
                         checked={v.touteRue}
-                        onChange={(e) => setVoiesDeclarees((prev) => prev.map((vd, j) => j === i ? { ...vd, touteRue: e.target.checked, debut: "", fin: "" } : vd))}
+                        onChange={(e) => modifierTouteRueVoie(v.id, e.target.checked)}
                         style={{ width: 14, height: 14 }}
                       />
                       Toute la rue
@@ -889,7 +972,7 @@ export default function NouveauArretePage() {
                           type="text"
                           placeholder="Du n°"
                           value={v.debut}
-                          onChange={(e) => setVoiesDeclarees((prev) => prev.map((vd, j) => j === i ? { ...vd, debut: e.target.value } : vd))}
+                          onChange={(e) => modifierBorneVoie(v.id, "debut", e.target.value)}
                           style={{ width: 70, fontSize: 11, padding: "4px 6px", borderRadius: 4, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif" }}
                         />
                         <span style={{ fontSize: 11, color: "#6B6A60" }}>au</span>
@@ -897,15 +980,15 @@ export default function NouveauArretePage() {
                           type="text"
                           placeholder="Au n°"
                           value={v.fin}
-                          onChange={(e) => setVoiesDeclarees((prev) => prev.map((vd, j) => j === i ? { ...vd, fin: e.target.value } : vd))}
+                          onChange={(e) => modifierBorneVoie(v.id, "fin", e.target.value)}
                           style={{ width: 70, fontSize: 11, padding: "4px 6px", borderRadius: 4, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif" }}
                         />
                       </>
                     )}
-                  </div>
+                  </div>}
                   <select
                     value={v.impact}
-                    onChange={(e) => setVoiesDeclarees((prev) => prev.map((vd, j) => j === i ? { ...vd, impact: e.target.value as CodeImpact } : vd))}
+                    onChange={(e) => modifierImpactVoie(v.id, e.target.value as CodeImpact)}
                     style={{ width: "100%", fontSize: 11, padding: "4px 8px", borderRadius: 4, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif" }}
                   >
                     {TYPES_IMPACT.map((ti) => (
@@ -1268,7 +1351,7 @@ export default function NouveauArretePage() {
         </div>
         {/* Colonne droite : aperçu carte */}
         {(() => {
-          const voiesPourCarte = voiesDeclarees.map((v) => ({ nom: v.nom, impact: v.impact }));
+          const voiesPourCarte = voiesDeclarees.map((v) => ({ nom: v.nom, impact: v.impact, coordonnees: v.coordonnees, geometrie_type: v.geometrie_type }));
 
           return (
             <>
@@ -1280,6 +1363,7 @@ export default function NouveauArretePage() {
                     communeNom={tenant.nom.replace(/^Ville de /i, "")}
                     voies={voiesPourCarte}
                     onVoieIdentifiee={ajouterVoieDepuisCarte}
+                    onTraceVoie={ajouterTraceDepuisCarte}
                   />
                 </div>
               )}
@@ -1291,6 +1375,7 @@ export default function NouveauArretePage() {
                     communeNom={tenant.nom.replace(/^Ville de /i, "")}
                     voies={voiesPourCarte}
                     onVoieIdentifiee={ajouterVoieDepuisCarte}
+                    onTraceVoie={ajouterTraceDepuisCarte}
                   />
                 </div>
               )}
@@ -1319,7 +1404,7 @@ export default function NouveauArretePage() {
             onAddAnnotation={(annotation) => setAnnotationsCarte((prev) => [...prev, annotation])}
             onRemoveAnnotation={(annotationId) => setAnnotationsCarte((prev) => prev.filter((annotation) => annotation.id !== annotationId))}
             rueInitiale=""
-            voiesInitiales={voiesDeclarees.filter((v) => v.nom.length >= 3).map((v) => ({ id: v.id, nom: v.nom, impact: v.impact, touteRue: v.touteRue, debut: v.debut, fin: v.fin }))}
+            voiesInitiales={voiesDeclarees.filter((v) => !v.coordonnees?.length && v.nom.length >= 3).map((v) => ({ id: v.id, nom: v.nom, impact: v.impact, touteRue: v.touteRue, debut: v.debut, fin: v.fin }))}
             centre={tenant.centre_geo}
             communeCodePostal={tenant.code_postal}
             communeNom={tenant.nom.replace(/^Ville de /i, "")}
