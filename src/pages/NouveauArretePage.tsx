@@ -503,6 +503,23 @@ export default function NouveauArretePage() {
     setPhases((prev) => prev.map((ph, idx) => idx === i ? { ...ph, [f]: v } : ph));
   }
 
+  function ajouterVoieDepuisCarte(nomBrut: string) {
+    const nom = nomBrut.trim();
+    if (!nom) return;
+    if (voiesDeclarees.some((voie) => voie.nom.trim().toLocaleLowerCase("fr") === nom.toLocaleLowerCase("fr"))) {
+      toast.warning("Cette voie est déjà dans la liste.");
+      return;
+    }
+    const code = typeArrete?.code;
+    const impact: CodeImpact = code === "stationnement_interdit" || code === "demenagement"
+      ? "stationnement_interdit"
+      : code === "occupation_dp" || code === "marche" || code === "pietonnisation" || code === "zone_30"
+        ? "zone_reservee"
+        : code === "alternat" ? "deviation" : "circulation_interdite";
+    setVoiesDeclarees((prev) => [...prev, { id: Date.now(), nom, touteRue: true, debut: "", fin: "", impact }]);
+    toast.success(`« ${nom} » ajoutée aux voies impactées.`);
+  }
+
   async function enregistrerBrouillon() {
     if (enregistrementBrouillon) return;
     setEnregistrementBrouillon(true);
@@ -1252,7 +1269,6 @@ export default function NouveauArretePage() {
         {/* Colonne droite : aperçu carte */}
         {(() => {
           const voiesPourCarte = voiesDeclarees.map((v) => ({ nom: v.nom, impact: v.impact }));
-          const hasVoies = voiesPourCarte.some((v) => v.nom.trim().length >= 3);
 
           return (
             <>
@@ -1263,16 +1279,18 @@ export default function NouveauArretePage() {
                     communeCodePostal={tenant.code_postal}
                     communeNom={tenant.nom.replace(/^Ville de /i, "")}
                     voies={voiesPourCarte}
+                    onVoieIdentifiee={ajouterVoieDepuisCarte}
                   />
                 </div>
               )}
-              {isMobile && hasVoies && (
+              {isMobile && (
                 <div style={{ marginTop: 16, height: 300 }}>
                   <CarteApercu
                     centre={tenant.centre_geo}
                     communeCodePostal={tenant.code_postal}
                     communeNom={tenant.nom.replace(/^Ville de /i, "")}
                     voies={voiesPourCarte}
+                    onVoieIdentifiee={ajouterVoieDepuisCarte}
                   />
                 </div>
               )}
