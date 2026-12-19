@@ -31,8 +31,11 @@ export const PlatformService = {
   createTenant(data: { nom: string; code_postal: string; siren: string; admin_nom: string; admin_email: string }): Promise<ApiResponse<NewPlatformTenant>> {
     return apiClient.post<ApiResponse<NewPlatformTenant>>("/platform/tenants", data);
   },
+  updateTenant(id: string, data: { nom: string; code_postal: string; siren: string; admin_nom: string; admin_email: string }): Promise<ApiResponse<PlatformTenant & { invitation_url?: string | null; email_queued?: boolean }>> {
+    return apiClient.patch<ApiResponse<PlatformTenant & { invitation_url?: string | null; email_queued?: boolean }>>(`/platform/tenants/${encodeURIComponent(id)}`, data);
+  },
   setTenantStatus(id: string, actif: boolean): Promise<ApiResponse<PlatformTenant>> {
     return apiClient.patch<ApiResponse<PlatformTenant>>(`/platform/tenants/${encodeURIComponent(id)}/status`, { actif });
   },
-  logout(): void { clearPlatformAuth(); },
+  deleteTenant(id: string, nom_confirmation: string): Promise<ApiResponse<{ id: string; deleted: boolean }>> {\n    return apiClient.delete<ApiResponse<{ id: string; deleted: boolean }>>(`/platform/tenants/${encodeURIComponent(id)}`, { nom_confirmation });\n  },\n  logout(): void { clearPlatformAuth(); },
 };
