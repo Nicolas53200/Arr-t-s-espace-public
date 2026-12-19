@@ -59,11 +59,11 @@ export default function LandingPage() {
   ];
 
   return (
-    <div style={{ minHeight: "100vh", background: "linear-gradient(180deg, #F8FAFC 0%, #EBF0F7 50%, #FAFAF7 100%)" }}>
+    <div style={{ minHeight: "100svh", display: "flex", flexDirection: "column", overflowX: "hidden", background: "linear-gradient(135deg, #F8FAFC 0%, #EBF0F7 55%, #FAFAF7 100%)" }}>
       {/* Header bar */}
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: isMobile ? "16px 20px" : "20px 40px", maxWidth: 1200, margin: "0 auto" }}>
+      <div style={{ width: "100%", boxSizing: "border-box", display: "flex", justifyContent: "space-between", alignItems: "center", padding: isMobile ? "10px 18px" : "10px clamp(24px, 4vw, 56px)", maxWidth: 1320, margin: "0 auto" }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: 36, objectFit: "contain" }} />
+          <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: 32, objectFit: "contain" }} />
         </div>
         {ENV.USE_MOCK && <button
           onClick={() => setShowSuperAdmin(true)}
@@ -74,18 +74,19 @@ export default function LandingPage() {
         </button>}
       </div>
 
-      {/* Hero */}
-      <div style={{ textAlign: "center", padding: isMobile ? "40px 20px 30px" : "70px 40px 40px", maxWidth: 800, margin: "0 auto" }}>
-        <div style={{ marginBottom: 24 }}>
-          <h1 style={{ fontSize: isMobile ? 36 : 52, fontWeight: 800, color: "#1E3A5F", margin: "0 0 4px", fontFamily: "'IBM Plex Sans', sans-serif", letterSpacing: "-0.02em", lineHeight: 1.1 }}>
+      <main style={{ flex: 1, width: "100%", maxWidth: 1320, boxSizing: "border-box", display: "grid", gridTemplateColumns: isMobile ? "1fr" : "minmax(0, 1fr) minmax(420px, 0.95fr)", alignItems: "center", gap: isMobile ? 22 : 52, padding: isMobile ? "18px 18px 24px" : "12px clamp(24px, 4vw, 56px)", margin: "0 auto" }}>
+      {/* Hero and access */}
+      <section style={{ textAlign: isMobile ? "center" : "left", maxWidth: 620, width: "100%", margin: "0 auto" }}>
+        <div style={{ marginBottom: 18 }}>
+          <h1 style={{ fontSize: isMobile ? 36 : 48, fontWeight: 800, color: "#1E3A5F", margin: "0 0 4px", fontFamily: "'IBM Plex Sans', sans-serif", letterSpacing: "-0.02em", lineHeight: 1.05 }}>
             Actes<span style={{ color: "#2563EB" }}>360</span>
           </h1>
-          <p style={{ fontSize: isMobile ? 14 : 16, color: "#6B6A60", margin: "8px 0 0", fontStyle: "italic" }}>par Ignis Nova</p>
+          <p style={{ fontSize: isMobile ? 13 : 14, color: "#6B6A60", margin: "6px 0 0", fontStyle: "italic" }}>par Ignis Nova</p>
         </div>
-        <h2 style={{ fontSize: isMobile ? 18 : 24, fontWeight: 600, color: "#1C1F1B", margin: "0 0 12px", lineHeight: 1.3 }}>
+        <h2 style={{ fontSize: isMobile ? 18 : 22, fontWeight: 600, color: "#1C1F1B", margin: "0 0 9px", lineHeight: 1.3 }}>
           La plateforme de gestion des arretes municipaux
         </h2>
-        <p style={{ fontSize: isMobile ? 14 : 16, color: "#6B6A60", margin: "0 0 36px", lineHeight: 1.6, maxWidth: 600, marginLeft: "auto", marginRight: "auto" }}>
+        <p style={{ fontSize: isMobile ? 14 : 15, color: "#6B6A60", margin: "0", lineHeight: 1.5, maxWidth: 560, marginLeft: isMobile ? "auto" : 0, marginRight: isMobile ? "auto" : 0 }}>
           Redigez, validez et diffusez vos arretes municipaux depuis un seul outil.
           Cartographie interactive, generation PDF automatique, workflow de validation
           et conformite juridique integree.
@@ -93,15 +94,15 @@ export default function LandingPage() {
 
         {/* Code d'acces */}
         <div style={{
-          background: "#FFFFFF", borderRadius: 14, padding: isMobile ? "24px 20px" : "32px 40px",
+          background: "#FFFFFF", borderRadius: 14, padding: isMobile ? "20px 18px" : "22px 26px",
           boxShadow: "0 4px 24px rgba(30, 58, 95, 0.08), 0 1px 4px rgba(0,0,0,0.04)",
-          maxWidth: 480, margin: "0 auto", border: "1px solid #E4E1D6",
+          maxWidth: 480, width: "100%", boxSizing: "border-box", margin: "22px 0 0", border: "1px solid #E4E1D6",
         }}>
-          <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "center", marginBottom: 16 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: isMobile ? "center" : "flex-start", marginBottom: 10 }}>
             <Lock size={18} color="#1E3A5F" />
             <h3 style={{ fontSize: 16, fontWeight: 700, color: "#1E3A5F", margin: 0 }}>Acces collectivite</h3>
           </div>
-          <p style={{ fontSize: 13, color: "#6B6A60", margin: "0 0 16px" }}>
+          <p style={{ fontSize: 12, color: "#6B6A60", margin: "0 0 12px", textAlign: isMobile ? "center" : "left" }}>
             Entrez le code d'acces fourni par votre administrateur.
           </p>
           <div style={{ display: "flex", gap: 8, flexDirection: isMobile ? "column" : "row" }}>
@@ -115,7 +116,7 @@ export default function LandingPage() {
               aria-invalid={erreur ? "true" : undefined}
               autoComplete="off"
               style={{
-                flex: 1, padding: "12px 16px", fontSize: 15, borderRadius: 8,
+                flex: 1, minWidth: 0, padding: "10px 14px", fontSize: 14, borderRadius: 8,
                 border: erreur ? "1.5px solid #DC2626" : "1.5px solid #E4E1D6",
                 fontFamily: "'IBM Plex Mono', monospace", textAlign: "center",
                 letterSpacing: "0.05em", textTransform: "uppercase",
@@ -126,7 +127,7 @@ export default function LandingPage() {
               onClick={handleAcces}
               style={{
                 display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                padding: "12px 24px", borderRadius: 8, border: "none", cursor: "pointer",
+                padding: "10px 20px", borderRadius: 8, border: "none", cursor: "pointer",
                 background: "#1E3A5F", color: "#FAFAF7", fontSize: 14, fontWeight: 600,
                 fontFamily: "'IBM Plex Sans', sans-serif", whiteSpace: "nowrap",
               }}
@@ -135,48 +136,49 @@ export default function LandingPage() {
             </button>
           </div>
           {erreur && <p style={{ fontSize: 12, color: "#DC2626", margin: "8px 0 0" }}>{erreur}</p>}
-          <p style={{ fontSize: 11, color: "#A6A399", margin: "12px 0 0" }}>
+          <p style={{ fontSize: 10, color: "#A6A399", margin: "9px 0 0", textAlign: isMobile ? "center" : "left" }}>
             Saisissez le code fourni par l'administrateur de la plateforme.
           </p>
         </div>
-      </div>
+      </section>
 
       {/* Fonctionnalites */}
-      <div style={{ maxWidth: 900, margin: "0 auto", padding: isMobile ? "30px 20px 40px" : "50px 40px 60px" }}>
-        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 16 }}>
+      <section aria-label="Fonctionnalites" style={{ width: "100%", maxWidth: 620, margin: "0 auto" }}>
+        <div style={{ display: "grid", gridTemplateColumns: isMobile ? "1fr" : "1fr 1fr", gap: 12 }}>
           {fonctionnalites.map((f) => {
             const Icone = f.icone;
             return (
               <div key={f.titre} style={{
-                background: "#FFFFFF", borderRadius: 10, padding: "20px 22px",
-                border: "1px solid #E4E1D6", display: "flex", gap: 14, alignItems: "flex-start",
+                background: "rgba(255,255,255,0.92)", borderRadius: 10, padding: "15px 16px",
+                border: "1px solid #E4E1D6", display: "flex", gap: 12, alignItems: "flex-start",
               }}>
                 <div style={{
-                  width: 40, height: 40, borderRadius: 8, background: "#EBF0F7",
+                  width: 36, height: 36, borderRadius: 8, background: "#EBF0F7",
                   display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0,
                 }}>
-                  <Icone size={20} color="#1E3A5F" />
+                  <Icone size={18} color="#1E3A5F" />
                 </div>
                 <div>
-                  <h4 style={{ fontSize: 14, fontWeight: 600, margin: "0 0 4px", color: "#1C1F1B" }}>{f.titre}</h4>
-                  <p style={{ fontSize: 12, color: "#6B6A60", margin: 0, lineHeight: 1.5 }}>{f.desc}</p>
+                  <h4 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 3px", color: "#1C1F1B" }}>{f.titre}</h4>
+                  <p style={{ fontSize: 11, color: "#6B6A60", margin: 0, lineHeight: 1.4 }}>{f.desc}</p>
                 </div>
               </div>
             );
           })}
         </div>
-      </div>
+      </section>
+      </main>
 
       {/* Footer */}
-      <div style={{ textAlign: "center", padding: "20px 20px 30px", borderTop: "1px solid #E4E1D6" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 6 }}>
-          <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: 24, objectFit: "contain" }} />
+      <footer style={{ textAlign: "center", padding: isMobile ? "10px 16px 14px" : "8px 20px 10px", borderTop: "1px solid #E4E1D6", background: "rgba(255,255,255,0.38)" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 3 }}>
+          <img src="/logo-ignisnova.jpg" alt="Ignis Nova" style={{ height: 20, objectFit: "contain" }} />
         </div>
-        <p style={{ fontSize: 11, color: "#A6A399", margin: 0 }}>
+        <p style={{ fontSize: 10, color: "#A6A399", margin: 0 }}>
           Actes360 est un produit Ignis Nova — Ignis Innovation
         </p>
-        {!ENV.USE_MOCK && <a href="/platform/login" style={{ display: "inline-block", marginTop: 8, fontSize: 10, color: "#A6A399" }}>Administration plateforme</a>}
-      </div>
+        {!ENV.USE_MOCK && <a href="/platform/login" style={{ display: "inline-block", marginTop: 4, fontSize: 9, color: "#A6A399" }}>Administration plateforme</a>}
+      </footer>
 
       {/* Modal Super Admin */}
       {ENV.USE_MOCK && showSuperAdmin && (
@@ -224,3 +226,4 @@ export default function LandingPage() {
     </div>
   );
 }
+
