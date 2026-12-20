@@ -89,10 +89,10 @@ export default function SignaturePad({ value, onChange, disabled }: SignaturePad
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <Pen size={13} color="#1E3A5F" />
-            <span style={{ fontWeight: 600, fontSize: 12 }}>Signature numerique</span>
+            <span style={{ fontWeight: 600, fontSize: 12 }}>Visuel de paraphe</span>
             {value && (
-              <span style={{ fontSize: 10, background: "#D1FAE5", color: "#065F46", padding: "1px 6px", borderRadius: 8, fontWeight: 600 }}>
-                ✓ Signee
+              <span style={{ fontSize: 10, background: "#FEF3C7", color: "#92400E", padding: "1px 6px", borderRadius: 8, fontWeight: 600 }}>
+                Visuel enregistré · non signé
               </span>
             )}
           </div>
@@ -101,13 +101,13 @@ export default function SignaturePad({ value, onChange, disabled }: SignaturePad
               onClick={() => setOuvert(true)}
               style={{ fontSize: 11, padding: "4px 10px", borderRadius: 5, border: "1px solid #E4E1D6", background: "#FFFFFF", cursor: "pointer", fontFamily: "'IBM Plex Sans', sans-serif", fontWeight: 500, color: "#1E3A5F" }}
             >
-              {value ? "Modifier" : "Signer"}
+              {value ? "Modifier le visuel" : "Ajouter un visuel"}
             </button>
           )}
         </div>
         {value && (
           <div style={{ marginTop: 8, background: "#FAFAF7", borderRadius: 5, padding: 8, textAlign: "center" }}>
-            <img src={value} alt="Signature" style={{ maxHeight: 50, opacity: 0.8 }} />
+            <img src={value} alt="Visuel de paraphe, non vérifié" style={{ maxHeight: 50, opacity: 0.8 }} />
           </div>
         )}
       </div>
@@ -118,7 +118,7 @@ export default function SignaturePad({ value, onChange, disabled }: SignaturePad
     <div style={{ border: "1px solid #E4E1D6", borderRadius: 7, padding: "12px 14px" }}>
       <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
         <Pen size={13} color="#1E3A5F" />
-        <span style={{ fontWeight: 600, fontSize: 12 }}>Signez ci-dessous</span>
+        <span style={{ fontWeight: 600, fontSize: 12 }}>Dessinez le visuel de paraphe à prévisualiser</span>
       </div>
       <div style={{ border: "1px solid #D8D5C8", borderRadius: 5, overflow: "hidden", background: "#FFFFFF", touchAction: "none" }}>
         <canvas

@@ -115,7 +115,12 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
     try {
       const response = await ArretesService.lister();
       if (response.success) {
-        dispatchReducer({ type: "SET_ALL", arretes: response.data });
+        const nomCommune = tenant.nom.replace(/^Ville de /i, "");
+        dispatchReducer({ type: "SET_ALL", arretes: response.data.map((arrete) => ({
+          ...arrete,
+          commune: nomCommune,
+          commune_id: tenantId,
+        })) });
       } else {
         setError(response.error ?? "Erreur lors du chargement des arretes");
       }
@@ -126,7 +131,7 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
     } finally {
       setLoading(false);
     }
-  }, [shouldUseMock, isAuthenticated]);
+  }, [shouldUseMock, isAuthenticated, tenant.nom, tenantId]);
 
   const persister = useCallback(async (action: ArretesAction): Promise<{ success: boolean; error?: string }> => {
     if (action.type === "SET_ALL" || shouldUseMock) {
@@ -148,7 +153,11 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
     try {
       const response = await operation;
       if (response.success && response.data) {
-        const canonical = response.data;
+        const canonical = {
+          ...response.data,
+          commune: tenant.nom.replace(/^Ville de /i, ""),
+          commune_id: tenantId,
+        };
         if (action.type === "ADD") {
           dispatchReducer({ type: "ADD", arrete: canonical });
         } else {
@@ -166,7 +175,7 @@ export function ArretesProvider({ children, useMock }: ArretesProviderProps) {
       setError(message);
       return { success: false, error: message };
     }
-  }, [shouldUseMock, isAuthenticated, chargerDepuisApi]);
+  }, [shouldUseMock, isAuthenticated, chargerDepuisApi, tenant.nom, tenantId]);
 
   const dispatch = useCallback<React.Dispatch<ArretesAction>>((action) => {
     void persister(action);

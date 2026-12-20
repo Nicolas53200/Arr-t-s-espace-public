@@ -90,7 +90,7 @@ export default function NouveauArretePage() {
   const [typeArrete, setTypeArrete] = useState<TypeArrete | null>(typeInitial ?? null);
   const [valeurs, setValeurs] = useState<Record<string, string | boolean>>(arreteExistant?.donnees_formulaire ?? {});
   const [titreArrete, setTitreArrete] = useState(arreteExistant?.titre ?? "");
-  const [communeId, setCommuneId] = useState(arreteExistant?.commune_id ?? tenant.id);
+  const [communeId, setCommuneId] = useState(ENV.USE_MOCK ? arreteExistant?.commune_id ?? tenant.id : tenant.id);
   const [phases, setPhases] = useState<Phase[]>(() => {
     if (arreteExistant) {
       return [{
@@ -206,8 +206,10 @@ export default function NouveauArretePage() {
   const [sauvegarde, setSauvegarde] = useState(false);
   const [enregistrementBrouillon, setEnregistrementBrouillon] = useState(false);
   const [enregistrementPublication, setEnregistrementPublication] = useState(false);
+  const [formTouched, setFormTouched] = useState(false);
   const formulaireDirty = useMemo(() => {
     if (publie || sauvegarde) return false;
+    if (arreteExistant && !formTouched) return false;
     if (etape === 0) return false; // pas encore de saisie
     return (
       titreArrete.length > 0 ||
@@ -216,7 +218,7 @@ export default function NouveauArretePage() {
       considerants.length > 0 ||
       Object.keys(valeurs).some((k) => (valeurs[k] as string)?.length > 0)
     );
-  }, [titreArrete, voiesDeclarees, phases, considerants, valeurs, publie, sauvegarde, etape]);
+  }, [titreArrete, voiesDeclarees, phases, considerants, valeurs, publie, sauvegarde, etape, arreteExistant, formTouched]);
 
   // Bloquer la fermeture de l'onglet / actualisation
   useEffect(() => {
@@ -710,7 +712,7 @@ export default function NouveauArretePage() {
   }
 
   return (
-    <div style={{ paddingTop: 28, maxWidth: 1200, margin: "0 auto", padding: isMobile ? "20px 16px 48px" : "28px 24px 48px" }}>
+    <div onChangeCapture={() => setFormTouched(true)} onClickCapture={(event) => { if ((event.target as HTMLElement).closest(".leaflet-container")) setFormTouched(true); }} style={{ paddingTop: 28, maxWidth: 1200, margin: "0 auto", padding: isMobile ? "20px 16px 48px" : "28px 24px 48px" }}>
       {/* Modale de confirmation — modifications non sauvegardees */}
       {showQuitterModale && (
         <div style={{ position: "fixed", inset: 0, zIndex: 9999, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.4)" }}>
@@ -875,6 +877,7 @@ export default function NouveauArretePage() {
             <select
               value={communeId}
               onChange={(e) => setCommuneId(e.target.value)}
+              disabled={!ENV.USE_MOCK}
               style={{ width: "100%", fontSize: 12, padding: "7px 10px", borderRadius: 5, border: "1px solid #E4E1D6", fontFamily: "'IBM Plex Sans', sans-serif", background: "#FFFFFF" }}
             >
               {COMMUNES.length === 0 && (
@@ -1565,8 +1568,8 @@ export default function NouveauArretePage() {
             <div style={{ border: "1px solid #E4E1D6", borderRadius: 8, background: "#FFFFFF", padding: 14, marginBottom: 10 }}>
               {signature && (
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: piecesJointes.length > 0 ? 8 : 0 }}>
-                  <span style={{ fontSize: 10, background: "#D1FAE5", color: "#065F46", padding: "2px 8px", borderRadius: 8, fontWeight: 600 }}>✓ Signe numeriquement</span>
-                  <img src={signature} alt="Signature" style={{ maxHeight: 32, opacity: 0.7 }} />
+                  <span style={{ fontSize: 10, background: "#FEF3C7", color: "#92400E", padding: "2px 8px", borderRadius: 8, fontWeight: 600 }}>Visuel enregistré · non signé</span>
+                  <img src={signature} alt="Visuel de paraphe, non vérifié" style={{ maxHeight: 32, opacity: 0.7 }} />
                 </div>
               )}
               {piecesJointes.length > 0 && (
@@ -1613,8 +1616,8 @@ export default function NouveauArretePage() {
                   date_creation: AUJOURD_HUI.toISOString().split("T")[0]!,
                   date_debut: phases[0]?.date_debut || "",
                   date_fin: phases[phases.length - 1]?.date_fin || "",
-                  commune: COMMUNES.find((c) => c.id === communeId)?.nom ?? "",
-                  commune_id: communeId,
+                  commune: COMMUNES.find((c) => c.id === communeId)?.nom ?? tenant.nom.replace(/^Ville de /i, ""),
+                  commune_id: ENV.USE_MOCK ? communeId : tenant.id,
                   donnees_formulaire: { ...valeurs },
                   voies: tv,
                   troncons: tronconsFlatMap,

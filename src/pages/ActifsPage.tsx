@@ -29,7 +29,7 @@ const FILTRES_STATUT: { code: StatutArrete; label: string }[] = [
 export default function ActifsPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { actifs, dispatch, loading } = useArretes();
+  const { arretes, actifs, dispatch, loading } = useArretes();
   const toast = useToast();
   const { logAction } = useAudit();
   const { user } = useAuth();
@@ -44,7 +44,8 @@ export default function ActifsPage() {
   const isMobile = useMediaQuery("(max-width: 768px)");
   const rechercheDebounced = useDebounce(recherche, 250);
 
-  let liste = filtrerArretes(actifs, rechercheDebounced);
+  const source = filtreStatut ? arretes.filter((a) => a.statut !== "abroge") : actifs;
+  let liste = filtrerArretes(source, rechercheDebounced);
   if (filtreType) liste = liste.filter((a) => a.type_code === filtreType);
   if (filtreStatut) liste = liste.filter((a) => a.statut === filtreStatut);
 
@@ -96,8 +97,8 @@ export default function ActifsPage() {
     <div style={{ paddingTop: 28, maxWidth: 1200, margin: "0 auto", padding: isMobile ? "20px 16px" : "28px 24px" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: isMobile ? "flex-start" : "center", marginBottom: 18, flexDirection: isMobile ? "column" : "row", gap: isMobile ? 12 : 0 }}>
         <div>
-          <h1 className="fd" style={{ fontSize: 22, margin: "0 0 2px", fontWeight: 700 }}>{filtreStatut === "brouillon" ? "Brouillons à reprendre" : "Arrêtés actifs"}</h1>
-          <p style={{ color: "#6B6A60", fontSize: 13, margin: 0 }}>{filtreStatut === "brouillon" ? `${liste.length} brouillon${liste.length === 1 ? "" : "s"} enregistré${liste.length === 1 ? "" : "s"}` : `${actifs.length} en cours${liste.length !== actifs.length ? ` (${liste.length} affiches)` : ""}`}</p>
+          <h1 className="fd" style={{ fontSize: 22, margin: "0 0 2px", fontWeight: 700 }}>{filtreStatut === "brouillon" ? "Brouillons à reprendre" : filtreStatut ? `Arrêtés — ${FILTRES_STATUT.find((f) => f.code === filtreStatut)?.label ?? filtreStatut}` : "Arrêtés actifs"}</h1>
+          <p style={{ color: "#6B6A60", fontSize: 13, margin: 0 }}>{filtreStatut === "brouillon" ? `${liste.length} brouillon${liste.length === 1 ? "" : "s"} enregistré${liste.length === 1 ? "" : "s"}` : filtreStatut ? `${liste.length} arrêté${liste.length === 1 ? "" : "s"} correspondant au statut sélectionné` : `${actifs.length} arrêté${actifs.length === 1 ? " actif" : "s actifs"}`}</p>
         </div>
         <div style={{ display: "flex", gap: 7 }}>
           <button className="btn-secondary" onClick={() => telechargerCSV(exportArretesCSV(liste), "arretes-actifs.csv")} style={{ fontSize: 12 }} aria-label="Exporter en CSV"><Download size={13} />CSV</button>
@@ -153,7 +154,7 @@ export default function ActifsPage() {
       )}
 
       {/* Results */}
-      <div style={{ display: "flex", flexDirection: "column", gap: 7 }} role="list" aria-label="Liste des arretes actifs">
+      <div style={{ display: "flex", flexDirection: "column", gap: 7 }} role="list" aria-label={filtreStatut === "brouillon" ? "Liste des brouillons" : "Liste des arrêtés"}>
         {liste.map((a) => (
           <div key={a.id} role="listitem">
             <ArreteLigne arrete={a}

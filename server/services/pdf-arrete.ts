@@ -6,6 +6,7 @@ import { LIBELLES_IMPACT_PDF, lieuTronconPdf, mesuresVoiesPdf } from "../../src/
 interface ArreteData {
   numero: string;
   titre: string;
+  type_code?: string;
   type_label: string;
   date_creation: string;
   date_debut: string;
@@ -171,6 +172,13 @@ export async function genererPdfArrete(
     .text(`Type : ${arrete.type_label}`, { align: "center" })
     .moveDown(1.5);
 
+  if (arrete.statut !== "publie") {
+    doc.roundedRect(doc.page.margins.left, doc.y, pageWidth, 24, 4).fillAndStroke("#FFFBEB", "#D97706");
+    doc.font("Helvetica-Bold").fontSize(9).fillColor("#92400E")
+      .text("PROJET — NON PUBLIÉ — NON SIGNÉ", doc.page.margins.left + 8, doc.y + 7, { width: pageWidth - 16, align: "center" });
+    doc.y += 32;
+  }
+
   // Résumé opérationnel, afin que la mesure soit identifiable avant la lecture des visas.
   const resumeLieu = arrete.troncons.length
     ? [...new Set(arrete.troncons.map((t) => lieuTronconPdf(t, t.label || t.voie_id)))].join(" ; ")
@@ -178,6 +186,8 @@ export async function genererPdfArrete(
   const resumeMesure = [...new Set(arrete.troncons.map((t) => LIBELLES_IMPACT_PDF[t.impact]))];
   const porteeResume = String(arrete.donnees_formulaire?.["portee_vehicules"] ?? "").trim();
   if (porteeResume) resumeMesure.push(porteeResume);
+  const modalitesAccesResume = String(arrete.donnees_formulaire?.["modalites_acces"] ?? "").trim();
+  if (modalitesAccesResume) resumeMesure.push(modalitesAccesResume);
   const recurrenceResume = recurrenceTexte(arrete.recurrence, arrete.date_debut, arrete.date_fin);
   const periodeResume = recurrenceResume
     ? `Du ${formatDateFr(arrete.date_debut)} au ${formatDateFr(arrete.date_fin)} — ${recurrenceResume}`
@@ -313,11 +323,18 @@ export async function genererPdfArrete(
       .fontSize(9).text(`La circulation est interdite ${porteeVehicules}.`, { indent: 20 }).moveDown(0.8);
     articleNum++;
   }
+  const modalitesAcces = String(arrete.donnees_formulaire?.["modalites_acces"] ?? "").trim();
+  if (arrete.type_code === "marche" && modalitesAcces) {
+    doc.fontSize(10).text(`Article ${articleNum} — Règle de circulation et d’accès`, { underline: true }).moveDown(0.3)
+      .fontSize(9).text(modalitesAcces, { indent: 20 }).moveDown(0.8);
+    articleNum++;
+  }
 
   const libellesFormulaire: Record<string, string> = {
     motif: "Motif",
     localisation: "Localisation déclarée",
     portee_vehicules: "Véhicules concernés par l’interdiction",
+    modalites_acces: "Règle de circulation et d’accès",
     acces_derogatoire: "Accès dérogatoires",
     justification_fermeture: "Justification de la fermeture",
     responsable_signalisation: "Responsable de la signalisation temporaire",
@@ -333,7 +350,7 @@ export async function genererPdfArrete(
     enlevement: "Enlèvement des véhicules",
     perimetre: "Périmètre",
   };
-  const informationsDejaRendues = ["deviation", "date_debut", "date_fin", "motif", "nature", "nom_evenement", "localisation", "portee_vehicules", "acces_derogatoire", "justification_fermeture", "responsable_signalisation", "delai_signalisation", "itineraire_deviation", "perimetre"];
+  const informationsDejaRendues = ["deviation", "date_debut", "date_fin", "motif", "nature", "nom_evenement", "localisation", "portee_vehicules", "modalites_acces", "acces_derogatoire", "justification_fermeture", "responsable_signalisation", "delai_signalisation", "itineraire_deviation", "perimetre"];
   const informations = Object.entries(arrete.donnees_formulaire ?? {})
     .filter(([key, value]) => ![...informationsDejaRendues, "demandeur", "entreprise"].includes(key) && value !== "" && value !== false && value !== undefined)
     .map(([key, value]) => [libellesFormulaire[key] ?? key.replaceAll("_", " "), value === true ? "Oui" : String(value)] as const);
@@ -430,7 +447,6 @@ export async function genererPdfArrete(
     .moveDown(1);
   const signatureY = doc.y;
   const tamponMatch = tenant.tampon?.match(/^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/);
-  const signatureMatch = arrete.signature?.match(/^data:image\/(?:png|jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/);
   if (tamponMatch?.[1]) {
     try { doc.image(Buffer.from(tamponMatch[1], "base64"), doc.page.margins.left + 18, signatureY + 16, { fit: [75, 75] }); } catch { /* Invalid cachet: keep the signature block readable. */ }
   }
@@ -440,9 +456,6 @@ export async function genererPdfArrete(
     .fontSize(10).fillColor(COULEURS.texte)
     .text(tenant.titre_maire || "Le Maire", { align: "right" })
     .moveDown(0.25);
-  if (signatureMatch?.[1]) {
-    try { doc.image(Buffer.from(signatureMatch[1], "base64"), doc.page.margins.left + pageWidth - 125, doc.y, { fit: [115, 55] }); doc.moveDown(3.5); } catch { /* Invalid signature: retain the configured signatory text. */ }
-  }
   doc.fontSize(10).fillColor(COULEURS.texte).text(tenant.nom_maire || arrete.cree_par, { align: "right" });
 
   if (traces.length > 0 || annotations.length > 0) {
