@@ -100,6 +100,7 @@ export const TYPES_ARRETE: TypeArrete[] = [
     multi_phases: false,
     champs: [
       { id: "localisation", label: "Emplacement", type: "adresse", placeholder: "Ex. Place du Marché" },
+      { id: "modalites_acces", label: "Règle de circulation et d’accès", type: "texte", placeholder: "Précisez la règle : accès interdit à tous les véhicules sauf…, stationnement interdit…, accès maintenu…" },
       { id: "recurrence", label: "Caractère", type: "select", options: ["Hebdomadaire", "Mensuel", "Exceptionnel"] },
       { id: "date_debut", label: "Début", type: "datetime" },
       { id: "date_fin", label: "Fin", type: "datetime" },

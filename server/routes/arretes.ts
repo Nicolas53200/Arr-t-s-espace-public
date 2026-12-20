@@ -164,6 +164,7 @@ router.get("/:id/pdf", requireAuth, async (req: AuthenticatedRequest, res: Respo
       {
         numero: arrete.numero,
         titre: arrete.titre,
+        type_code: arrete.type_code,
         type_label: arrete.type_label,
         date_creation: arrete.date_creation,
         date_debut: arrete.date_debut,
@@ -205,6 +206,8 @@ router.post("/", requireAuth, requireRole("redacteur"), async (req: Authenticate
   try {
     const tenantId = req.tenantId!;
     const created = await withTenantTransaction(tenantId, async (client) => {
+      const tenantRow = await client.query<{ nom: string }>("SELECT nom FROM tenants WHERE id = $1", [tenantId]);
+      if (!tenantRow.rows[0]) throw new Error("Collectivité authentifiée introuvable.");
       await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`${tenantId}:${new Date().getFullYear()}`]);
       const count = await client.query<{ count: string }>(
         "SELECT count(*)::text AS count FROM arretes WHERE tenant_id = $1 AND date_creation >= date_trunc('year', CURRENT_DATE)",
@@ -219,6 +222,8 @@ router.post("/", requireAuth, requireRole("redacteur"), async (req: Authenticate
         type_code: body.type_code!,
         type_label: body.type_label || body.type_code!,
         titre: body.titre!.trim(),
+        commune: tenantRow.rows[0].nom.replace(/^Ville de /i, ""),
+        commune_id: tenantId,
         statut: "brouillon",
         cree_par: req.user!.nom,
         date_creation: new Date().toISOString().slice(0, 10),
@@ -252,6 +257,8 @@ router.put("/:id", requireAuth, requireRole("redacteur"), async (req: Authentica
   try {
     const tenantId = req.tenantId!;
     const updated = await withTenantTransaction(tenantId, async (client) => {
+      const tenantRow = await client.query<{ nom: string }>("SELECT nom FROM tenants WHERE id = $1", [tenantId]);
+      if (!tenantRow.rows[0]) throw new Error("Collectivité authentifiée introuvable.");
       const { rows } = await client.query<ArreteRow>(
         "SELECT id, numero, statut, payload, signature_snapshot FROM arretes WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
         [tenantId, req.params.id],
@@ -276,6 +283,8 @@ router.put("/:id", requireAuth, requireRole("redacteur"), async (req: Authentica
         ...existing,
         ...body,
         id: existing.id,
+        commune: tenantRow.rows[0].nom.replace(/^Ville de /i, ""),
+        commune_id: tenantId,
         numero: existing.numero,
         cree_par: existing.cree_par,
         statut: existing.statut === "brouillon" ? "brouillon" : "modifie",

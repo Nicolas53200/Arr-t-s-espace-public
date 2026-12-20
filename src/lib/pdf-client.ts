@@ -167,31 +167,34 @@ function buildAnnexeHtml(arrete: Arrete): string {
 }
 
 function buildAvantSignatureAlert(arrete: Arrete): string {
-  if (arrete.type_code !== "circulation_interdite") return "";
-
   const donnees = arrete.donnees_formulaire ?? {};
   const aCompleter: string[] = [];
-  if (!String(donnees["portee_vehicules"] ?? "").trim()) {
-    aCompleter.push("préciser les catégories de véhicules interdites (par exemple : tous véhicules, dans les deux sens)");
+  if (arrete.type_code === "circulation_interdite") {
+    if (!String(donnees["portee_vehicules"] ?? "").trim()) {
+      aCompleter.push("préciser les catégories de véhicules interdites (par exemple : tous véhicules, dans les deux sens)");
+    }
+    if (!String(donnees["justification_fermeture"] ?? "").trim()) {
+      aCompleter.push("motiver concrètement la nécessité de la fermeture totale");
+    }
+    if (!String(donnees["acces_derogatoire"] ?? "").trim()) {
+      aCompleter.push("préciser les éventuelles dérogations d’accès");
+    }
+    if (!String(donnees["responsable_signalisation"] ?? "").trim()) {
+      aCompleter.push("désigner le responsable de la signalisation temporaire");
+    }
+    if (arrete.troncons.some((t) => {
+      const nomVoie = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "";
+      return !nomVoie.trim() || /^(voie|tronçon|segment)(?:\s+\d+)?$/i.test(nomVoie.trim());
+    })) {
+      aCompleter.push("nommer précisément chaque voie ou tronçon concerné");
+    }
+    if (donnees["deviation"] === true && !String(donnees["itineraire_deviation"] ?? "").trim() &&
+        !arrete.troncons.some((t) => t.impact === "deviation")) {
+      aCompleter.push("décrire l'itinéraire de déviation");
+    }
   }
-  if (!String(donnees["justification_fermeture"] ?? "").trim()) {
-    aCompleter.push("motiver concrètement la nécessité de la fermeture totale");
-  }
-  if (!String(donnees["acces_derogatoire"] ?? "").trim()) {
-    aCompleter.push("préciser les éventuelles dérogations d’accès");
-  }
-  if (!String(donnees["responsable_signalisation"] ?? "").trim()) {
-    aCompleter.push("désigner le responsable de la signalisation temporaire");
-  }
-  if (arrete.troncons.some((t) => {
-    const nomVoie = t.label || arrete.voies.find((v) => v.toLowerCase().includes(t.voie_id.toLowerCase())) || "";
-    return !nomVoie.trim() || /^(voie|tronçon|segment)(?:\s+\d+)?$/i.test(nomVoie.trim());
-  })) {
-    aCompleter.push("nommer précisément chaque voie ou tronçon concerné");
-  }
-  if (donnees["deviation"] === true && !String(donnees["itineraire_deviation"] ?? "").trim() &&
-      !arrete.troncons.some((t) => t.impact === "deviation")) {
-    aCompleter.push("décrire l'itinéraire de déviation");
+  if (arrete.type_code === "marche" && !String(donnees["modalites_acces"] ?? "").trim()) {
+    aCompleter.push("préciser la règle de circulation et d’accès applicable au marché");
   }
 
   if (aCompleter.length === 0) return "";
@@ -312,7 +315,8 @@ function buildResumeHtml(arrete: Arrete): string {
   const motif = String(donnees["motif"] ?? donnees["nature"] ?? donnees["nom_evenement"] ?? "").trim();
   const justification = String(donnees["justification_fermeture"] ?? "").trim();
   const pourquoi = [motif, justification].filter(Boolean).join(" — ") || arrete.titre;
-  const quoi = decrireMesurePrincipale(arrete);
+  const modalitesAcces = String(donnees["modalites_acces"] ?? "").trim();
+  const quoi = [decrireMesurePrincipale(arrete), modalitesAcces].filter(Boolean).join(" — ");
   const voies = decrireLieux(arrete);
   const recurrence = buildRecurrenceText(arrete);
   const periode = recurrence
@@ -368,6 +372,17 @@ function buildArticlesHtml(
       articleNum++;
     }
 
+  }
+
+  if (arrete.type_code === "marche") {
+    const modalitesAcces = String(arrete.donnees_formulaire?.["modalites_acces"] ?? "").trim();
+    if (modalitesAcces) {
+      html += `<div class="article">
+        <p class="article-titre">Article ${articleNum} — Règle de circulation et d’accès</p>
+        <p class="article-contenu">${escapeHtml(modalitesAcces)}</p>
+      </div>\n`;
+      articleNum++;
+    }
   }
 
   // Article — Déviation (si applicable)
@@ -525,7 +540,7 @@ export function genererHtmlApercuPdf(
 
   const logoHtml = tenant?.logo
     ? `<img src="${tenant.logo}" alt="" class="logo-mairie" />`
-    : `<div class="logo-placeholder">LOGO<br>DE LA VILLE</div>`;
+    : `<div class="logo-placeholder">LOGO<br>À CONFIGURER</div>`;
 
   const adresseHtml = tenant?.adresse
     ? `<div class="adresse-mairie">${escapeHtml(tenant.adresse)}</div>`
@@ -722,6 +737,16 @@ export function genererHtmlApercuPdf(
     break-inside: avoid;
     page-break-inside: avoid;
   }
+  .statut-projet {
+    margin: 10pt 0 14pt;
+    padding: 8pt 10pt;
+    border: 1px solid #D97706;
+    border-radius: 4pt;
+    background: #FFFBEB;
+    color: #92400E;
+    font: bold 10pt Arial, sans-serif;
+    text-align: center;
+  }
   .resume-faits h2 {
     margin: 0 0 6pt;
     color: #1E3A5F;
@@ -883,6 +908,8 @@ export function genererHtmlApercuPdf(
 
   ${buildResumeHtml(arrete)}
 
+  ${arrete.statut === "publie" ? "" : `<div class="statut-projet">PROJET — NON PUBLIÉ — NON SIGNÉ</div>`}
+
   <p class="maire">${escapeHtml(titreMaire.toUpperCase())} DE ${escapeHtml(commune.toUpperCase())},</p>
 
   ${
@@ -907,7 +934,6 @@ export function genererHtmlApercuPdf(
     <div class="signature">
       <p class="lieu-date">Fait a ${escapeHtml(commune)}, le ${formatDateFr(arrete.date_creation)}</p>
       <p class="titre-signataire">${escapeHtml(titreMaire)}</p>
-      ${arrete.signature ? `<img src="${arrete.signature}" alt="Signature" class="signature-image" />` : ""}
       <p class="auteur">${escapeHtml(nomMaire)}</p>
     </div>
   </div>

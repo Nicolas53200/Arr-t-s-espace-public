@@ -12,7 +12,7 @@ export function estEnHistorique(a: Arrete): boolean {
 }
 
 export function estActif(a: Arrete): boolean {
-  return !estEnHistorique(a);
+  return a.statut === "publie" && !estExpire(a);
 }
 
 export function genNum(suffixe: string, idx: number): string {
